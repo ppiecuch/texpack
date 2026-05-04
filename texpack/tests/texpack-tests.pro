@@ -16,6 +16,7 @@ INCLUDEPATH += ../src ../ext
 
 SOURCES += \
 	acfont.cpp \
+	../ext/tinyxml2/tinyxml2.cpp \
 	crop_border.cpp \
 	fix_halo.cpp \
 	ierror.cpp \
@@ -32,6 +33,7 @@ SOURCES += \
 
 HEADERS += \
 	acfont.h \
+	../ext/tinyxml2/tinyxml2.h \
 	crop_border.h \
 	fix_halo.h \
 	ierror.h \

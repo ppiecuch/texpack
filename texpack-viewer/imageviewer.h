@@ -49,6 +49,7 @@ private slots:
     void openFile();
     void openRecentFile();
     void reloadCurrent();
+    void zoomToSelection(const QRect &imageRect);
 
 private:
     void populateCatTable();

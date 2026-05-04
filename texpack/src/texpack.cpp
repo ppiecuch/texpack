@@ -510,7 +510,7 @@ int main(int argc, char *argv[]) {
         // estimate height
         const int h = get_max_rect_height( current_rects ) - 2 * border;
 		FILE *bmf_file = fopen( const_cast<char*>( (dst_file_name + std::string(".fnt")).c_str() ), "w" );
-		fprintf(bmf_file, "info face=\"%s\" bold=0 italic=0 charset=\"\" unicode=0 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1\n", get_base_name(dst_file_name).c_str());
+		fprintf(bmf_file, "info face=\"%s\" bold=0 italic=0 charset=\"\" unicode=1 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1\n", get_base_name(dst_file_name).c_str());
 		fprintf(bmf_file, "common lineHeight=%d base=%d pages=1 packed=0\n", h, h);
 		fclose(bmf_file);
 	}
@@ -527,7 +527,7 @@ int main(int argc, char *argv[]) {
 				texname.c_str(), pw, ph, (double)sq * 100 / (pw * ph));
 		if (bmf_export) {
 			FILE *bmf_file = fopen(const_cast<char*>((dst_file_name + std::string(".fnt")).c_str()), "a");
-			fprintf(bmf_file, "page id=0 file=\"%s\"\n", texname.c_str());
+			fprintf(bmf_file, "page id=%d file=\"%s\"\n", counter, texname.c_str());
 			fprintf(bmf_file, "chars count=%d\n", (int)packed.size());
 			fclose(bmf_file);
 		}
@@ -799,11 +799,15 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 		}
 		if (bmf_export) {
 			FILE *bmf_file = fopen( const_cast<char*>( (dst_file_name + std::string(".fnt")).c_str() ), "a" );
-			std::string nm = remove_extension( texname ); // name of the texture is letter
-			char letter = nm.empty() ? '?' : nm[0];
+			std::string nm = remove_extension( get_base_name(texname) );
+			// Glyph files named by codepoint (e.g. "65.png") → use that; else fall back to first char.
+			char *endp = NULL;
+			long char_id = strtol(nm.c_str(), &endp, 10);
+			if (endp == nm.c_str() || *endp != '\0')
+				char_id = nm.empty() ? '?' : (unsigned char)nm[0];
 			fprintf(bmf_file,
-					"char id=%d x=%d y=%d width=%d height=%d xoffset=0 yoffset=0 xadvance=%d page=%d chnl=0 letter=\"%c\"\n",
-					letter, rect.x, rect.y, rect.w, rect.h, rect.w + 1, page, letter);
+					"char id=%ld x=%d y=%d width=%d height=%d xoffset=0 yoffset=0 xadvance=%d page=%d chnl=15\n",
+					char_id, rect.x, rect.y, rect.w, rect.h, rect.w, page);
 			fclose(bmf_file);
 		}
 		table << holder << texname
@@ -1793,6 +1797,136 @@ TEST_CASE("integration: power-of-two single-page — atlas dimensions are powers
 	CHECK_EQ(H & (H - 1), 0);
 
 	deleteImages(images);
+}
+
+// ============================================================================
+// BMFont tests
+// ============================================================================
+
+TEST_CASE("parse_fnt: text format — char count and common fields") {
+    std::string path = std::string(TESTS_DATA_DIR) + "/bmfont.fnt";
+    FntCharset cs = parse_fnt(path);
+    // The test font has 95 printable ASCII chars (32–126).
+    CHECK_EQ(cs.char_count, 95);
+    CHECK_EQ(cs.lineHeight, 45);
+    CHECK_EQ(cs.base,       35);
+    CHECK_EQ(cs.scaleW,     512);
+    CHECK_EQ(cs.scaleH,     256);
+    CHECK_EQ(cs.pages,      1);
+}
+
+TEST_CASE("parse_fnt: text format — individual char fields") {
+    std::string path = std::string(TESTS_DATA_DIR) + "/bmfont.fnt";
+    FntCharset cs = parse_fnt(path);
+
+    // char id=65 ('A'): x=193 y=0 width=27 height=45 xoffset=-1 yoffset=0 xadvance=25 page=0 chnl=15
+    REQUIRE(cs.chars[65].present);
+    CHECK_EQ(cs.chars[65].x,                193);
+    CHECK_EQ(cs.chars[65].y,                0);
+    CHECK_EQ(cs.chars[65].width,            27);
+    CHECK_EQ(cs.chars[65].height,           45);
+    CHECK_EQ((int)cs.chars[65].xoffset,     -1);
+    CHECK_EQ((int)cs.chars[65].xadvance,    25);
+    CHECK_EQ(cs.chars[65].page,             0);
+    CHECK_EQ(cs.chars[65].chnl,             15);
+
+    // space (id=32) is the narrowest glyph
+    REQUIRE(cs.chars[32].present);
+    CHECK_EQ(cs.chars[32].width,  3);
+    CHECK_EQ(cs.chars[32].height, 45);
+}
+
+TEST_CASE("parse_fnt: chars outside input range are absent") {
+    std::string path = std::string(TESTS_DATA_DIR) + "/bmfont.fnt";
+    FntCharset cs = parse_fnt(path);
+    // Codepoints below 32 and above 126 should not be present.
+    for (int id = 0; id < 32; ++id)
+        CHECK_FALSE(cs.chars[id].present);
+    for (int id = 127; id < 256; ++id)
+        CHECK_FALSE(cs.chars[id].present);
+}
+
+TEST_CASE("scale_font_descr: produces scaled output file") {
+    std::string in  = std::string(TESTS_DATA_DIR) + "/bmfont.fnt";
+    std::string out = std::string(TESTS_DATA_DIR) + "/bmfont_scaled.fnt";
+
+    // Scale the 512×256 atlas to fit a 256×128 rect at origin.
+    IRect rect(0, 0, 256, 128);
+    bool ok = scale_font_descr(rect, in, out);
+    REQUIRE(ok);
+
+    FntCharset sc = parse_fnt(out);
+    CHECK_EQ(sc.char_count, 95);
+    // lineHeight should be halved (sy = 128/256 = 0.5)
+    CHECK_EQ(sc.lineHeight, 22);  // floor(45 * 0.5)
+    // scaleW/scaleH should match the rect
+    CHECK_EQ(sc.scaleW, 256);
+    CHECK_EQ(sc.scaleH, 128);
+    // char 'A' (65): original x=193, sx=256/512=0.5 → new x = 0 + floor(193*0.5) = 96
+    REQUIRE(sc.chars[65].present);
+    CHECK_EQ(sc.chars[65].x, 96);
+
+    std::remove(out.c_str());
+}
+
+TEST_CASE("integration: pack images with -B flag — .fnt has correct structure") {
+    GlobalsGuard g;
+    bmf_export = true;
+
+    std::vector<std::string> files = listFiles(TESTS_DATA_DIR);
+    for (auto it = files.begin(); it != files.end(); ) {
+        std::string ext = get_extension(*it);
+        if (ext != "png" && ext != "jpg") it = files.erase(it);
+        else ++it;
+    }
+    if (files.size() > 8) files.resize(8);
+    REQUIRE(!files.empty());
+
+    std::string dst = std::string(TESTS_DATA_DIR) + "/bmf_test_out";
+    dst_file_name = dst;
+
+    IImageList images = loadImages(files);
+    IArrayRects src = getRects(images);
+    size_t total = src.size();
+
+    int n = get_max_rect_width(src);
+    int w = convertSize(std::max(n, (int)sqrt((double)get_rects_square(src))));
+
+    IArrayRects packed;
+    Stb::ImagePtr atlas = makeTexture(w, 65536, src, packed);
+    REQUIRE(atlas);
+
+    // Write header + page declaration manually, then call putRectsToResultFile
+    // which handles the per-char lines when bmf_export is true.
+    {
+        int h = get_max_rect_height(src);
+        std::string texname = get_base_name(dst) + "_0.png";
+        FILE *fh = fopen((dst + ".fnt").c_str(), "w");
+        REQUIRE(fh);
+        fprintf(fh, "info face=\"test\" bold=0 italic=0 charset=\"\" unicode=1 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1\n");
+        fprintf(fh, "common lineHeight=%d base=%d pages=1 packed=0\n", h, h);
+        fprintf(fh, "page id=0 file=\"%s\"\n", texname.c_str());
+        fprintf(fh, "chars count=%d\n", (int)packed.size());
+        fclose(fh);
+        putRectsToResultFile(fopen("/dev/null","w"), atlas->width(), atlas->height(),
+                             0, packed, texname, dst + "_0");
+    }
+
+    FntCharset cs = parse_fnt(dst + ".fnt");
+    CHECK_EQ((int)cs.char_count, (int)total);
+    for (int id = 0; id < 256; ++id) {
+        if (!cs.chars[id].present) continue;
+        CHECK_GE(cs.chars[id].x, 0);
+        CHECK_GE(cs.chars[id].y, 0);
+        CHECK_GT(cs.chars[id].width,  0);
+        CHECK_GT(cs.chars[id].height, 0);
+    }
+
+    std::remove((dst + ".fnt").c_str());
+    std::remove((dst + "_0.png").c_str());
+    std::remove((dst + "_0.cat").c_str());
+
+    deleteImages(images);
 }
 
 #endif // TESTS_DATA_DIR

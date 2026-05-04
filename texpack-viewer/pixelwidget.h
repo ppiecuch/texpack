@@ -24,6 +24,7 @@ signals:
     void zoomChanged(int);
     void mousePosition(int x, int y);
     void gridGeometry(const QRect &rect);
+    void selectionCompleted(const QRect &imageRect);
 
 public:
     void timerEvent(QTimerEvent *event) override;
@@ -34,6 +35,8 @@ public:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
 
     QSize sizeHint() const override;

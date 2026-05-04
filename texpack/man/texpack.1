@@ -59,19 +59,57 @@ See \fBFORMAT MACROS\fR.
 \fB\-E\fR, \fB\-\-output\-define\fR
 Also emit a C \fB#define\fR for each packed image name.
 .TP
-\fB\-w\fR, \fB\-\-width\fR=\fIWIDTH\fR
-Fix the atlas width to exactly \fIWIDTH\fR pixels (rounded up to a power of
-two unless \fB\-n\fR is given).
-.TP
 \fB\-W\fR, \fB\-\-max\-width\fR=\fIWIDTH\fR
-Maximum atlas width in pixels (default: 2048).
+Constrain atlas width.
+The packing mode depends on whether both \fB\-W\fR and \fB\-H\fR are given:
+.RS
+.TP
+\fB\-W\fR only
+Single atlas; width is fixed, height grows to fit all sprites.
+.TP
+\fB\-H\fR only
+Single atlas; height is fixed, width grows to fit all sprites.
+.TP
+Neither \fB\-W\fR nor \fB\-H\fR
+Single atlas; both dimensions are chosen automatically (smallest bin that fits).
+.TP
+Both \fB\-W\fR and \fB\-H\fR
+Multi\-page mode: sprites that do not fit in a \fIW\fR×\fIH\fR atlas overflow
+to additional atlases (\fITEMPLATE\fB0.png\fR, \fITEMPLATE\fB1.png\fR, \fIetc.\fR).
+.TP
+Both \fB\-W\fR and \fB\-H\fR with \fB\-X\fR
+Single atlas; all sprites are scaled down uniformly so everything fits in
+the given \fIW\fR×\fIH\fR page.
+.RE
 .TP
 \fB\-H\fR, \fB\-\-max\-height\fR=\fIHEIGHT\fR
-Maximum atlas height in pixels (default: 2048).
+Constrain atlas height.
+See \fB\-W\fR for how the combination of \fB\-W\fR and \fB\-H\fR selects the packing mode.
+.TP
+\fB\-X\fR, \fB\-\-scale\-to\-fit\fR
+Scale all sprites down uniformly so they fit in a single \fIW\fR×\fIH\fR atlas.
+Requires both \fB\-W\fR and \fB\-H\fR.
+A binary search over the scale factor ensures the tightest possible fit.
 .TP
 \fB\-A\fR, \fB\-\-algo\fR=\fIN\fR
-Select the packing algorithm (1 = strip, 2 = best\-fit, 3 = maxrects).
-Default: 1.
+Select the packing algorithm:
+.RS
+.TP
+\fB0\fR
+Auto \(em try all algorithms and keep the smallest result (default).
+.TP
+\fB1\fR
+Matrix (row\-by\-row strip packing).
+.TP
+\fB2\fR
+Binary\-partition (BSP).
+.TP
+\fB3\fR
+Guillotine.
+.TP
+\fB4\fR
+MaxRects.
+.RE
 .TP
 \fB\-n\fR, \fB\-\-native\-size\fR
 Do not round atlas dimensions up to powers of two.
@@ -201,11 +239,35 @@ With \fB\-r\fR the format uses macros 1\(en6, 15\(en22, 25\(en26.
 If set, overrides the default format string (equivalent to \fB\-F\fR).
 
 .SH EXAMPLES
-Pack all PNGs in a directory into 1024x1024 atlases:
+Auto-sized single atlas (smallest bin that fits all sprites):
 .PP
 .RS
 .nf
-texpack -s /home/user/sprites -o atlas -W 1024 -H 1024
+texpack -s sprites/ -o atlas
+.fi
+.RE
+.PP
+Single atlas with a fixed 2048-pixel width (height grows to fit):
+.PP
+.RS
+.nf
+texpack -s sprites/ -o atlas -W 2048
+.fi
+.RE
+.PP
+Multi-page packing into 1024x1024 pages:
+.PP
+.RS
+.nf
+texpack -s sprites/ -o atlas -W 1024 -H 1024
+.fi
+.RE
+.PP
+Scale all sprites to fit a single 512x512 atlas:
+.PP
+.RS
+.nf
+texpack -s sprites/ -o atlas -W 512 -H 512 -X
 .fi
 .RE
 .PP
@@ -213,8 +275,16 @@ Pack a file list, crop alpha borders, allow rotation, output relative coords:
 .PP
 .RS
 .nf
-find /home/user/sprites -iname '*.png' > list.txt
+find sprites/ -iname '*.png' > list.txt
 texpack -l list.txt -o atlas -c -R -r
+.fi
+.RE
+.PP
+Full example — 2048-wide atlas, mirrored border, relative coords to file:
+.PP
+.RS
+.nf
+texpack -s sprites/ -o atlas -W 2048 -c -b 1 --mirror-border -R -r -f out.txt
 .fi
 .RE
 

@@ -137,10 +137,9 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     catTable->horizontalHeader()->setStretchLastSection(true);
     catTable->verticalHeader()->hide();
 
-    connect(m_pixelWidget, SIGNAL(zoomChanged(int)),    zoomSpinBox, SLOT(setValue(int)));
-    connect(zoomSpinBox,   SIGNAL(valueChanged(int)),   m_pixelWidget, SLOT(setZoom(int)));
     connect(m_pixelWidget, SIGNAL(mousePosition(int,int)), this, SLOT(showPixel(int,int)));
     connect(m_pixelWidget, SIGNAL(gridGeometry(const QRect &)), this, SLOT(showGrid(const QRect &)));
+    connect(m_pixelWidget, &PixelWidget::selectionCompleted, this, &ImageViewer::zoomToSelection);
 
     connect(catTable, SIGNAL(currentCellChanged(int,int,int,int)),
             this,     SLOT(onSpriteSelected(int,int,int,int)));
@@ -334,6 +333,21 @@ void ImageViewer::onSpriteSelected(int row, int /*col*/, int /*prevRow*/, int /*
         }
         m_spriteWidget->setSurface(crop);
     }
+}
+
+void ImageViewer::zoomToSelection(const QRect &imageRect)
+{
+    if (imageRect.isEmpty()) return;
+    int vw = scrollArea->viewport()->width();
+    int vh = scrollArea->viewport()->height();
+    int zw = imageRect.width()  > 0 ? vw / imageRect.width()  : 1;
+    int zh = imageRect.height() > 0 ? vh / imageRect.height() : 1;
+    int z  = qMax(1, qMin(15, qMin(zw, zh)));
+    m_pixelWidget->setZoom(z);
+    int cx = imageRect.center().x() * z - vw / 2;
+    int cy = imageRect.center().y() * z - vh / 2;
+    scrollArea->horizontalScrollBar()->setValue(cx);
+    scrollArea->verticalScrollBar()->setValue(cy);
 }
 
 void ImageViewer::buildMenuBar()

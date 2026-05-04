@@ -244,7 +244,35 @@ void PixelWidget::mousePressEvent(QMouseEvent *e)
 
 void PixelWidget::mouseReleaseEvent(QMouseEvent *)
 {
+    if (m_mouseDown && m_dragStart != m_dragCurrent) {
+        QRect r = QRect(m_dragStart, m_dragCurrent).normalized();
+        QRect imageRect(
+            int(r.x()      / zoomValue()),
+            int(r.y()      / zoomValue()),
+            int(r.width()  / zoomValue()),
+            int(r.height() / zoomValue()));
+        if (!imageRect.isEmpty())
+            emit selectionCompleted(imageRect);
+    }
     m_mouseDown = false;
+}
+
+void PixelWidget::mouseDoubleClickEvent(QMouseEvent *)
+{
+    setZoom(1);
+}
+
+void PixelWidget::wheelEvent(QWheelEvent *e)
+{
+    if (e->modifiers() & Qt::ControlModifier) {
+        if (e->angleDelta().y() > 0)
+            increaseZoom();
+        else
+            decreaseZoom();
+        e->accept();
+    } else {
+        QWidget::wheelEvent(e);
+    }
 }
 
 void PixelWidget::contextMenuEvent(QContextMenuEvent *e)
