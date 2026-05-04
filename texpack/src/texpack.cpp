@@ -37,6 +37,7 @@
 #include "stb/stb_image++.h"
 #include "fort/fort.hpp"
 
+#include "stb/stb_image_resize.h"
 #include "iimage.h"
 #include "texpack.h"
 #include "rectpack.h"
@@ -98,6 +99,7 @@ static const struct option prg_options[] = {
 	{ "vertex-trim", optional_argument, 0, 'T' },
 	{ "debug-borders", optional_argument, 0, 'D' },
 	{ "quiet", 0, 0, 'q' },
+	{ "scale-to-fit", 0, 0, 'X' },
 	{ 0,0,0,0 }
 };
 static std::string src_dir_name = "";
@@ -107,6 +109,9 @@ static const char * formatR = "%1$s\t%2$s\t%3$s\t%4$u\t%5$u\t%6$u\t%15$f\t%16$f\
 static const char * format = formatA;
 static int max_width = 2048;
 static int max_height = 2048;
+static bool has_max_width  = false;
+static bool has_max_height = false;
+static bool scale_to_fit   = false;
 static int algo = 1;
 static int border = 0; // total border including mirror
 static bool debug_borders = false;
@@ -128,6 +133,73 @@ static bool vertex_trim = false;
 
 std::string version(void);
 //-----------------------------------------------------------------------------
+// Returns true if all rects (at given scale s) fit within max_w × max_h
+static bool fits_at_scale(const IImageList &images, float s, int max_w, int max_h) {
+	IArrayRects vr;
+	for (IImageList::const_iterator it = images.begin(); it != images.end(); ++it) {
+		const IImage *img = *it;
+		int sw = std::max(1, (int)(img->w * s));
+		int sh = std::max(1, (int)(img->h * s));
+		vr.push_back(IRect(0, 0, sw + 2*border, sh + 2*border, 0, 0, 0, 0,
+		                   const_cast<IImage*>(img)));
+	}
+	int n = get_max_rect_width(vr);
+	if (use_rotations) n = std::max(n, get_max_rect_height(vr));
+	for (int a = 1; a <= 4; ++a) {
+		IArrayRects tmp = vr;
+		IRect dst(0, 0, max_w, n);
+		IArrayRects packed;
+		try {
+			if (a == 1)      packed = packRectangles(dst, tmp, max_h, use_rotations);
+			else if (a == 2) packed = packRectsBP1(dst, tmp, max_h, use_rotations);
+			else if (a == 3) packed = packRectsGuillotine(dst, tmp, max_h, use_rotations);
+			else             packed = packMaxRectsBin(dst, tmp, max_h, use_rotations);
+		} catch (...) { continue; }
+		if (tmp.empty() && dst.h <= max_h)
+			return true;
+	}
+	return false;
+}
+//-----------------------------------------------------------------------------
+// Resize all images so they fit in max_w × max_h (binary search on uniform scale)
+static void applyScaleToFit(IImageList &images, int max_w, int max_h) {
+	if (images.empty()) return;
+
+	// Check if they already fit at full scale
+	if (fits_at_scale(images, 1.0f, max_w, max_h))
+		return;
+
+	float lo = 0.0f, hi = 1.0f;
+	for (int iter = 0; iter < 24; ++iter) {
+		float mid = (lo + hi) * 0.5f;
+		if (fits_at_scale(images, mid, max_w, max_h))
+			lo = mid;
+		else
+			hi = mid;
+	}
+
+	if (lo < 1e-6f) {
+		fprintf(stderr, "ERROR: can't scale sprites to fit in %dx%d\n", max_w, max_h);
+		exit(2);
+	}
+
+	for (IImageList::iterator it = images.begin(); it != images.end(); ++it) {
+		IImage *img = *it;
+		int sw = std::max(1, (int)(img->w * lo));
+		int sh = std::max(1, (int)(img->h * lo));
+		Stb::ImagePtr newImg = Stb::Image::createNew(sw, sh, img->img->format());
+		stbir_resize_uint8(
+			(const unsigned char*)img->img->data(), img->img->width(), img->img->height(), 0,
+			(unsigned char*)newImg->data(), sw, sh, 0,
+			(int)img->img->bytesPerPixel());
+		img->img = newImg;
+		img->w = sw;
+		img->h = sh;
+	}
+	if (!quiet)
+		fprintf(stderr, "scale-to-fit: applied scale %.4f\n", lo);
+}
+//-----------------------------------------------------------------------------
 using namespace std;
 //-----------------------------------------------------------------------------
 #ifdef DOCTEST_CONFIG_DISABLE
@@ -142,7 +214,7 @@ int main(int argc, char *argv[]) {
 	  format = envf;
 
 	while( 1 ) {
-		int c = x_getopt_long( argc, argv, "s:o:w:W:H:h:A:apT::C::c::uvl:rf:F:b:SEDMBnRqei", prg_options, 0);
+		int c = x_getopt_long( argc, argv, "s:o:w:W:H:h:A:apT::C::c::uvl:rf:F:b:SEDMBnRqeiX", prg_options, 0);
 
 		if ( c == -1 )
 			break;
@@ -162,6 +234,10 @@ int main(int argc, char *argv[]) {
 				break;
 			case 'H':
 				max_height = atoi(x_optarg);
+				has_max_height = true;
+				break;
+			case 'X':
+				scale_to_fit = true;
 				break;
 			case 'R':
 				use_rotations = true;
@@ -171,6 +247,7 @@ int main(int argc, char *argv[]) {
 				break;
 			case 'W':
 				max_width = atoi(x_optarg);
+				has_max_width = true;
 				break;
 			case 'a':
 				alpha_separate = true;
