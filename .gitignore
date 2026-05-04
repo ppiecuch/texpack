@@ -1,0 +1,11 @@
+bin
+docs
+build-*
+Makefile*
+*_plugin_import.cpp
+.DS_Store
+.qmake*
+.deps
+.dirstamp
+_stb_*.h
+*/tests/output

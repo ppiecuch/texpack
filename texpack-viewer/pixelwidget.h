@@ -1,0 +1,73 @@
+/**
+ * The source code is based on qpixeltool.h.
+ * Original license follows.
+ */
+
+#pragma once
+
+#include <qwidget.h>
+#include <qpixmap.h>
+
+class PixelWidget : public QWidget
+{
+    Q_OBJECT
+public:
+    PixelWidget(QWidget *parent = 0);
+    ~PixelWidget();
+    
+    void setSurface(const QImage &image);
+    void setHighlightRect(const QRect &rect);
+
+    QColor colorAtCurrentPosition() const;
+
+signals:
+    void zoomChanged(int);
+    void mousePosition(int x, int y);
+    void gridGeometry(const QRect &rect);
+
+public:
+    void timerEvent(QTimerEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+
+    QSize sizeHint() const override;
+
+public slots:
+    void setZoom(int zoom);
+    void setGridSize(int gridSize);
+    void toggleGrid();
+    void copyToClipboard();
+    void saveToFile();
+    void increaseGridSize() { setGridSize(m_gridSize + 1); }
+    void decreaseGridSize() { setGridSize(m_gridSize - 1); }
+    void increaseZoom() { setZoom(m_zoom + 1); }
+    void decreaseZoom() { setZoom(m_zoom - 1); }
+
+private:
+    void startGridSizeVisibleTimer();
+    double zoomValue() const { return m_zoom; }
+
+    bool m_displayGridSize;
+    bool m_mouseDown;
+
+    int m_gridActive;
+    int m_zoom;
+    int m_gridSize;
+
+    int m_displayGridSizeId;
+
+    QPoint m_lastMousePos;
+    QPoint m_dragStart;
+    QPoint m_dragCurrent;
+    QImage m_surface;
+    QRect  m_highlightRect;
+
+    QSize m_initialSize;
+    QColor m_currentColor;
+};

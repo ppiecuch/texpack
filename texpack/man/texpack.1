@@ -1,0 +1,236 @@
+.TH TEXPACK 1 "" "texpack 0.97" "User Commands"
+.SH NAME
+texpack \- pack many small images into one or more large texture atlases
+.SH SYNOPSIS
+.B texpack
+[\fIoptions\fR]
+.B \-\-source\-dir=\fIDIR\fR
+.B \-\-output=\fITEMPLATE\fR
+.br
+.B texpack
+[\fIoptions\fR]
+.B \-\-list=\fIFILE\fR
+.B \-\-output=\fITEMPLATE\fR
+
+.SH DESCRIPTION
+.B texpack
+packs a collection of source images (PNG, JPEG, BMP, \fIetc.\fR) into one or
+more large atlas textures.
+Each atlas is saved as a PNG file; a companion data record (written to stdout
+or a file via \fB\-f\fR) describes where each source image was placed so it
+can be reconstructed at runtime.
+
+The data record format is configurable with \fB\-F\fR / \fBTEXPACK_FORMAT\fR.
+Images that do not fit in the current atlas start a new one.
+
+.SH REQUIRED PARAMETERS
+.TP
+\fB\-l\fR, \fB\-\-list\fR=\fIFILE\fR
+Read source image paths from \fIFILE\fR, one per line.
+Append \fB\-\fR to a path to strip the directory component from the image ID.
+Append \fB*\fR to use the full path as the image ID instead of just the filename.
+Alternative to \fB\-s\fR.
+.TP
+\fB\-s\fR, \fB\-\-source\-dir\fR=\fIDIR\fR
+Pack all image files found directly inside \fIDIR\fR.
+Alternative to \fB\-l\fR.
+.TP
+\fB\-o\fR, \fB\-\-output\fR=\fITEMPLATE\fR
+Output file name template.
+Atlas files are written as \fITEMPLATE\fB0.png\fR, \fITEMPLATE\fB1.png\fR, \fIetc.\fR
+
+.SH OPTIONS
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Suppress informational messages.
+.TP
+\fB\-r\fR, \fB\-\-relative\fR
+Output coordinates in relative (0.0\(en1.0) form instead of absolute pixels.
+Selects the built\-in \fBformatR\fR format string; see \fBFORMAT MACROS\fR.
+.TP
+\fB\-f\fR, \fB\-\-file\fR=\fIFILE\fR
+Write the data record to \fIFILE\fR instead of stdout.
+.TP
+\fB\-F\fR, \fB\-\-format\fR=\fIFORMAT\fR
+Override the data\-record format string.
+Can also be set via the environment variable \fBTEXPACK_FORMAT\fR.
+See \fBFORMAT MACROS\fR.
+.TP
+\fB\-E\fR, \fB\-\-output\-define\fR
+Also emit a C \fB#define\fR for each packed image name.
+.TP
+\fB\-w\fR, \fB\-\-width\fR=\fIWIDTH\fR
+Fix the atlas width to exactly \fIWIDTH\fR pixels (rounded up to a power of
+two unless \fB\-n\fR is given).
+.TP
+\fB\-W\fR, \fB\-\-max\-width\fR=\fIWIDTH\fR
+Maximum atlas width in pixels (default: 2048).
+.TP
+\fB\-H\fR, \fB\-\-max\-height\fR=\fIHEIGHT\fR
+Maximum atlas height in pixels (default: 2048).
+.TP
+\fB\-A\fR, \fB\-\-algo\fR=\fIN\fR
+Select the packing algorithm (1 = strip, 2 = best\-fit, 3 = maxrects).
+Default: 1.
+.TP
+\fB\-n\fR, \fB\-\-native\-size\fR
+Do not round atlas dimensions up to powers of two.
+.TP
+\fB\-e\fR, \fB\-\-square\fR
+Force the atlas to be square.
+.TP
+\fB\-b\fR, \fB\-\-border\fR=\fIN\fR
+Add \fIN\fR pixels of transparent border around each source image (default: 0).
+.TP
+\fB\-\-mirror\-border\fR
+Instead of a blank border, mirror the edge pixels of each source image into
+the border region.
+.TP
+\fB\-p\fR, \fB\-\-photoshop\-halo\fR
+Apply a halo\-fix pass to correct the premultiplied\-alpha fringe that
+Photoshop adds to images exported with transparency.
+.TP
+\fB\-C\fR, \fB\-\-crop\-color\-borders\fR[=\fITHRESH\fR]
+Trim fully\-transparent (by color) borders before packing.
+Optional \fITHRESH\fR is a color\-difference tolerance in percent (0\(en100).
+.TP
+\fB\-c\fR, \fB\-\-crop\-alpha\-borders\fR[=\fITHRESH\fR]
+Trim transparent borders using the alpha channel.
+Optional \fITHRESH\fR is an alpha\-difference tolerance in percent (0\(en100).
+.TP
+\fB\-a\fR, \fB\-\-separate\-by\-alpha\fR
+Pack images that use the alpha channel separately from fully\-opaque images.
+.TP
+\fB\-R\fR, \fB\-\-use\-rotations\fR
+Allow source images to be rotated 90 degrees to improve packing efficiency.
+.TP
+\fB\-S\fR, \fB\-\-scale\-font\-defs\fR
+When an AngelCode BMFont \fB.fnt\fR file accompanies a source image, rescale
+its glyph coordinates to match the packed atlas.
+.TP
+\fB\-T\fR, \fB\-\-vertex\-trim\fR[=\fIopts\fR]
+Generate a tight convex\-hull polygon for each image instead of a plain
+rectangle, useful for physics or vertex\-based sprite rendering.
+Sub\-options (passed as additional flag pairs after \fB\-T\fR):
+.RS
+.TP
+\fB\-ax\fR \fIN\fR
+Atlas tile count in X (default: 1).
+.TP
+\fB\-ay\fR \fIN\fR
+Atlas tile count in Y (default: 1).
+.TP
+\fB\-sx\fR \fIX\fR
+Scale factor applied to final X coordinates (default: 1.0).
+.TP
+\fB\-sy\fR \fIY\fR
+Scale factor applied to final Y coordinates (default: 1.0).
+.TP
+\fB\-bx\fR \fIX\fR
+Bias added to final X coordinates (default: 0.0).
+.TP
+\fB\-by\fR \fIY\fR
+Bias added to final Y coordinates (default: 0.0).
+.TP
+\fB\-h\fR \fIN\fR
+Maximum convex\-hull size before reduction (default: 50).
+.TP
+\fB\-sp\fR \fIN\fR
+Sub\-pixel division for hull generation (default: 16).
+.TP
+\fB\-d\fR \fIN\fR
+Number of dilation passes applied before hull computation (default: 0).
+.TP
+\fB\-i\fR \fIN…\fR
+Index buffer used to optimize vertex ordering.
+.RE
+.TP
+\fB\-D\fR, \fB\-\-debug\-borders\fR[=\fIRGBA\fR]
+Paint border pixels a solid color for debugging.
+\fIRGBA\fR is a 32\-bit integer (default: 0x803C14DC).
+.TP
+\fB\-v\fR, \fB\-\-version\fR
+Print version and exit.
+.TP
+\fB\-\-help\fR
+Print usage summary and exit.
+
+.SH FORMAT MACROS
+The data record written for each packed image is a line produced by a
+printf\-style format string.
+The string may contain literal text and any of the following positional macros:
+.PP
+.TS
+tab(|);
+l l.
+\fB%1$s\fR|atlas file name
+\fB%2$s\fR|source image name (base name)
+\fB%3$s\fR|source image file path
+\fB%4$u\fR|rotation flag (1 = rotated 90°, 0 = not rotated)
+\fB%5$u\fR|pixel format (OpenGL constant: 1=ALPHA, 2=LA, 3=RGB, 4=RGBA)
+\fB%6$u\fR|bytes per pixel
+\fB%7$u\fR|image absolute width in atlas (pixels)
+\fB%8$u\fR|image absolute height in atlas (pixels)
+\fB%9$f\fR|image relative width  (width / atlas_width)
+\fB%10$f\fR|image relative height (height / atlas_height)
+\fB%11$u\fR|left edge absolute coordinate in atlas (pixels)
+\fB%12$u\fR|top edge absolute coordinate in atlas (pixels)
+\fB%13$u\fR|right edge absolute coordinate in atlas (pixels)
+\fB%14$u\fR|bottom edge absolute coordinate in atlas (pixels)
+\fB%15$f\fR|left edge relative coordinate
+\fB%16$f\fR|top edge relative coordinate
+\fB%17$f\fR|right edge relative coordinate
+\fB%18$f\fR|bottom edge relative coordinate
+\fB%19$u\fR|left cropped margin (pixels stripped when \fB\-C\fR/\fB\-c\fR was used)
+\fB%20$u\fR|right cropped margin (pixels)
+\fB%21$u\fR|top cropped margin (pixels)
+\fB%22$u\fR|bottom cropped margin (pixels)
+\fB%23$f\fR|left cropped margin relative (margin / atlas_width)
+\fB%24$f\fR|right cropped margin relative
+\fB%25$f\fR|top cropped margin relative (margin / atlas_height)
+\fB%26$f\fR|bottom cropped margin relative
+.TE
+.PP
+The default format when running without \fB\-r\fR uses macros
+1\(en8, 11\(en14, 23\(en24 (tab\-separated).
+With \fB\-r\fR the format uses macros 1\(en6, 15\(en22, 25\(en26.
+
+.SH ENVIRONMENT
+.TP
+.B TEXPACK_FORMAT
+If set, overrides the default format string (equivalent to \fB\-F\fR).
+
+.SH EXAMPLES
+Pack all PNGs in a directory into 1024x1024 atlases:
+.PP
+.RS
+.nf
+texpack -s /home/user/sprites -o atlas -W 1024 -H 1024
+.fi
+.RE
+.PP
+Pack a file list, crop alpha borders, allow rotation, output relative coords:
+.PP
+.RS
+.nf
+find /home/user/sprites -iname '*.png' > list.txt
+texpack -l list.txt -o atlas -c -R -r
+.fi
+.RE
+
+.SH NOTES
+All textures are output as PNG (24\-bit RGB or 32\-bit RGBA depending on
+whether any source image uses transparency).
+.PP
+\fBright \- left = width\fR\ \ and\ \ \fBbottom \- top = height\fR.
+
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Error (bad arguments, file not found, \fIetc.\fR).
+
+.SH SEE ALSO
+.BR fprintf (3)

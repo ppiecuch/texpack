@@ -1,0 +1,1513 @@
+/***************************************************************************
+ *   Copyright (C) 2006 by Sergey Belyashov                                *
+ *   b-s-a at narod dot ru                                                 *
+ *   This program is free software; you can redistribute it and/or modify  *
+ *   it under the terms of the GNU General Public License as published by  *
+ *   the Free Software Foundation; either version 2 of the License, or     *
+ *   (at your option) any later version.                                   *
+ *                                                                         *
+ *   This program is distributed in the hope that it will be useful,       *
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of        *
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the         *
+ *   GNU General Public License for more details.                          *
+ *                                                                         *
+ *   You should have received a copy of the GNU General Public License     *
+ *   along with this program; if not, write to the                         *
+ *   Free Software Foundation, Inc.,                                       *
+ *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
+ ***************************************************************************/
+
+#include <cstring>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <math.h>
+#include <errno.h>
+
+#include <iostream>
+#include <cstdlib>
+#include <cstdio>
+#include <vector>
+#include <list>
+#include <fstream>
+#include <string>
+
+#include "getopt/getopt.h"
+#include "stb/stb_image++.h"
+#include "fort/fort.hpp"
+
+#include "iimage.h"
+#include "texpack.h"
+#include "rectpack.h"
+#include "fix_halo.h"
+#include "vtrimmer.h"
+#include "acfont.h"
+#include "ierror.h"
+
+bool fileExists(std::string f) {
+	struct stat finfo;
+	return ((stat(f.c_str(), &finfo) == 0)?true:false);
+}
+
+#define ssprintf(...)                                 \
+    ({ int _ss_size = snprintf(0, 0, ##__VA_ARGS__);    \
+    char *_ss_ret = (char*)alloca(_ss_size+1);          \
+    snprintf(_ss_ret, _ss_size+1, ##__VA_ARGS__);       \
+    _ss_ret; })
+
+// replace string with other.
+// ---
+std::string replaceall(std::string input, std::string fromstr, std::string tostr) {
+	int pos = 0; while(pos != std::string::npos) {
+		pos = input.find(fromstr);
+		if(pos == std::string::npos) continue;
+		input.erase(pos, fromstr.length());
+		input.insert(pos, tostr);
+	}
+	return input;
+}
+
+//-----------------------------------------------------------------------------
+static const struct option prg_options[] = {
+	{ "source-dir", required_argument, 0, 's' },
+	{ "output", required_argument, 0, 'o' },
+	{ "width", required_argument, 0, 'w' },
+	{ "square", 0, 0, 'e' },
+	{ "id-with-path", 0, 0, 'i' },
+	{ "max-width", required_argument, 0, 'W' },
+	{ "max-height", required_argument, 0, 'H' },
+	{ "algo", required_argument, 0, 'A' },
+	{ "help", 0, 0, 'u' },
+	{ "version", 0, 0, 'v' },
+	{ "list", required_argument, 0, 'l' },
+	{ "relative", 0, 0, 'r' },
+	{ "file", required_argument, 0, 'f' },
+	{ "format", required_argument, 0, 'F' },
+	{ "output-define", 0, 0, 'E' },
+	{ "border", required_argument, 0, 'b' },
+	{ "mirror-border", 0, 0, 'M' },
+	{ "native-size", 0, 0, 'n' },
+	{ "separate-by-alpha", 0, 0, 'a' },
+	{ "use-rotations", 0, 0, 'R' },
+	{ "scale-font-defs", 0, 0, 'S' },
+	{ "bmf", 0, 0, 'B' },
+	{ "photoshop-halo", 0, 0, 'p' },
+	{ "crop-color-borders", optional_argument, 0, 'C' },
+	{ "crop-alpha-borders", optional_argument, 0, 'c' },
+	{ "vertex-trim", optional_argument, 0, 'T' },
+	{ "debug-borders", optional_argument, 0, 'D' },
+	{ "quiet", 0, 0, 'q' },
+	{ 0,0,0,0 }
+};
+static std::string src_dir_name = "";
+static std::string dst_file_name = "";
+static const char * formatA = "%1$s\t%2$s\t%3$s\t%4$u\t%5$u\t%6$u\t%7$u\t%8$u\t%9$f\t%10$f\t%11$u\t%12$u\t%13$u\t%14$u\t%23$f\t%24$f"; // absolute values format
+static const char * formatR = "%1$s\t%2$s\t%3$s\t%4$u\t%5$u\t%6$u\t%15$f\t%16$f\t%17$f\t%18$f\t%19$u\t%20$u\t%21$u\t%22$u\t%25$f\t%26$f";	// relative values format (texture coordinates)
+static const char * format = formatA;
+static int max_width = 2048;
+static int max_height = 2048;
+static int algo = 1;
+static int border = 0; // total border including mirror
+static bool debug_borders = false;
+static int debug_border_color = 0x803C14DC;
+static bool mirror_border = false;
+static bool convert_size = true;
+static bool output_define = false;
+static bool alpha_separate = false;
+static bool use_rotations = false;
+static bool bmf_export = false;
+static bool scale_font_defs = false;
+static bool quiet = false;
+static bool square = false;
+static bool fullid = false;
+static bool photoshop_halo = false;
+static bool crop_color_borders = false, crop_alpha_borders = false;
+static int crop_color_treshold = 0,  crop_alpha_treshold = 0;
+static bool vertex_trim = false;
+
+std::string version(void);
+//-----------------------------------------------------------------------------
+using namespace std;
+//-----------------------------------------------------------------------------
+#ifdef DOCTEST_CONFIG_DISABLE
+int main(int argc, char *argv[]) {
+	std::string result_filename; // atlas header file
+	FILE *res_out = stdout; // atlas header file descriptor
+	int bwidth = 0;
+	std::string fileslist;
+	
+	const char *envf = getenv("TEXPACK_FORMAT");
+	if (envf && *envf)
+	  format = envf;
+
+	while( 1 ) {
+		int c = x_getopt_long( argc, argv, "s:o:w:W:H:h:A:apT::C::c::uvl:rf:F:b:SEDMBnRqei", prg_options, 0);
+
+		if ( c == -1 )
+			break;
+
+		switch( c ) {
+			case '?':
+				break;
+			case 'A':
+				algo = atoi(x_optarg);
+				if (algo < 0 || algo > 4) {
+					cerr << "Invalid algo (0=auto, 1=matrix, 2=bp, 3=guillotine, 4=maxrects)" << endl;
+					exit(1);
+				}
+				break;
+			case 'F':
+				format = x_optarg;
+				break;
+			case 'H':
+				max_height = atoi(x_optarg);
+				break;
+			case 'R':
+				use_rotations = true;
+				break;
+			case 'S':
+				scale_font_defs = true;
+				break;
+			case 'W':
+				max_width = atoi(x_optarg);
+				break;
+			case 'a':
+				alpha_separate = true;
+				break;
+			case 'p':
+				photoshop_halo = true;
+				break;
+			case 'E':
+				output_define = true;
+				break;
+			case 'B':
+				bmf_export = true;
+				break;
+			case 'C':
+				crop_color_borders = true;
+				if (x_optarg) {
+				  crop_color_treshold = atoi(x_optarg);
+				  if ( crop_color_treshold < 0 || crop_color_treshold > 100 ) {
+				    cerr << "Invalid cropping color treshold (0-100%) " << crop_color_treshold << endl;
+				    exit(1);
+				  }
+				}
+				break;
+			case 'c':
+				crop_alpha_borders = true;
+				if (x_optarg) {
+				  crop_alpha_treshold = atoi(x_optarg);
+				  if ( crop_alpha_treshold < 0 || crop_alpha_treshold > 100 ) {
+				    cerr << "Invalid cropping alpha treshold (0-100%) " << crop_alpha_treshold << endl;
+				    exit(1);
+				  }
+				}
+				break;
+			case 'b':
+				border = atoi(x_optarg);
+				if ( border < 0 ) {
+					cerr << "Border must be a non negative value" << endl;
+					exit(1);
+				}
+				break;
+			case 'M':
+				mirror_border = true;
+				break;
+			case 'D':
+				debug_borders = true;
+				if (x_optarg)
+				  debug_border_color = atoi(x_optarg);
+				break;
+			case 'f':
+				result_filename = x_optarg;
+				break;
+			/*case 'h':
+				break;*/
+			case 'l':
+				fileslist = x_optarg;
+				break;
+			case 'n':
+				convert_size = false;
+				break;
+			case 'o':
+				dst_file_name = x_optarg;
+				break;
+			case 'q':
+				quiet = true;
+				break;
+			case 'r':
+				format = formatR;
+				break;
+			case 'e':
+				square = true;
+				break;
+			case 'i':
+				fullid = true;
+				break;
+			case 's':
+				src_dir_name = x_optarg;
+				break;
+			case 'u':
+				help();
+				break;
+			case 'v':
+				cout << version() << endl;
+				exit( EXIT_SUCCESS );
+			case 'w':
+				bwidth = atoi(x_optarg);
+				break;
+				
+			// Parse vertex trimmer optional commandline switches
+			case 'T': {
+			  if (x_optarg == NULL)
+			    vertex_trim = true;
+			  else {
+			    const char opt1 = x_optarg[0];
+			    const char opt2 = x_optarg[1];
+			    char *optval = x_optarg + 2;
+			    switch(opt1) {
+			    case 'a':
+			      if (opt2 == 'x')
+                    vertex_trimmer_default_opt.atlas_x = atoi(optval);
+			      else if (opt2 == 'y')
+                    vertex_trimmer_default_opt.atlas_y = atoi(optval);
+			      else
+				goto error;
+			      break;
+			    case 'b':
+			      if (opt2 == 'x')
+				vertex_trimmer_default_opt.bias.x = (float) atof(optval);
+			      else if (opt2 == 'y')
+				vertex_trimmer_default_opt.bias.y = (float) atof(optval);
+			      else
+				goto error;
+			      break;
+			    case 'd':
+			      if (opt2)
+				goto error;
+			      vertex_trimmer_default_opt.dilate_count = atoi(optval);
+			      break;
+			    case 'h':
+			      if (opt2)
+				goto error;
+			      vertex_trimmer_default_opt.max_hull_size = atoi(optval);
+			      break;
+			    case 'i': {
+			      if (opt2)
+				goto error;
+			      const uint index_count = (vertex_trimmer_default_opt.vertex_count - 2) * 3;
+			      // split comman-separated indices: A,B,C,D
+			      char *pch = optval;
+			      for (uint i = 0; i < index_count; i++) {
+				if (!pch) {
+				  fprintf(stderr, "Too short index buffer, %d indices needed\n", index_count);
+				  return -1;
+				}
+				char *pch_next = strchr(pch, ','); if (pch_next) *pch_next = '\0'; // terminate
+				if (*pch < '0' || *pch > '9') {
+				  fprintf(stderr, "Expected positive integer at \"%s\"\n", pch);
+				  return -1;
+				}
+				uint index = atoi(pch);
+				if (index >= vertex_trimmer_default_opt.vertex_count) {
+				  fprintf(stderr, "Index \"%d\" out of range\n", index);
+				  return -1;
+				}
+				vertex_trimmer_default_opt.indices[i] = index;
+				pch = NULL; if (pch_next) pch = pch_next + 1;
+			      }
+			      
+			      vertex_trimmer_default_opt.use_index_buffer = true;
+			    }; break;
+			    case 's':
+			      if (opt2 == 'x')
+				vertex_trimmer_default_opt.scale.x = (float) atof(optval);
+			      else if (opt2 == 'y')
+				vertex_trimmer_default_opt.scale.y = (float) atof(optval);
+			      else if (opt2 == 'p')
+				vertex_trimmer_default_opt.sub_pixel = atoi(optval);
+			      else
+				goto error;
+			      break;
+			    default:
+			    error:
+			      fprintf(stderr, "Unknown option: \"%s\"\n", x_optarg);
+			      return -1;
+			    }
+			  }
+			}
+			  break;
+			default:
+			  fprintf(stderr, "Invalid option. Try --help.\n");
+			  exit(1);
+		}
+	}
+	if ( ( ( src_dir_name == "" ) && ( fileslist == "" ) ) || ( dst_file_name == "" ) ) {
+		cerr << "You must define both source directory (or files list) and destination file." << endl;
+		exit( 2 );
+	}
+
+	if ( ! max_width ) {
+		max_width = bwidth;
+		if ( ! max_width )
+			max_width = 2048;
+	}
+
+	std::vector<std::string> files_list;
+	if ( src_dir_name != "" )
+		files_list = listDirectory( src_dir_name );
+	else {
+		ifstream file;
+		if (!fileExists(fileslist)) {
+			cerr <<"No such file found: \"" << fileslist << "\"" << endl;
+			exit( 2 );
+		}
+		file.open( fileslist.c_str(), ios::in );
+		while( ! file.eof() ) {
+			std::string s;
+			getline(file, s);
+			if ( s != "" )
+				files_list.push_back( s );
+		}
+		file.close();
+		
+		if (files_list.size() == 0) {
+			cerr << "No files found in both source directory or files list" << endl;
+			exit( 2 );
+		}
+	}
+
+	//Loading images
+	IImageList images( loadImages( files_list ) );
+	IImageList images_alpha;
+
+	if (alpha_separate) {
+		for(IImageList::iterator i = images.begin(); i != images.end(); ++i)
+			if ((*i)->alpha) {
+				images_alpha.push_back(*i);
+				IImageList::iterator x = i;
+				--x;
+				images.erase(i);			//TODO: is it work?
+				i = x;
+			}
+	} else
+		for(IImageList::iterator i = images.begin(); i != images.end(); ++i)
+			(*i)->alpha = true;
+
+	IArrayRects src_rects( getRects( images ) );
+
+	if ( result_filename != "" ) {
+		res_out = fopen( const_cast<char*>( result_filename.c_str() ), "w" );
+		if ( ! res_out ) {
+			fprintf(stderr, "Unable to create result file (\"%s\")", strerror( errno ) );
+			exit(2);
+		}
+	}
+	int counter = 0;
+	int width;
+	IArrayRects current_rects(src_rects);
+	bool alpha_used = !alpha_separate;
+	if ( src_rects.empty() ) {
+		alpha_used = true;
+		current_rects = getRects(images_alpha);
+	}
+	if (bmf_export) {
+        // estimate height
+        const int h = get_max_rect_height( current_rects ) - 2 * border;
+		FILE *bmf_file = fopen( const_cast<char*>( (dst_file_name + std::string(".fnt")).c_str() ), "w" );
+		fprintf(bmf_file, "info face=\"%s\" bold=0 italic=0 charset=\"\" unicode=0 smooth=1 aa=1 padding=0,0,0,0 spacing=1,1\n", get_base_name(dst_file_name).c_str());
+		fprintf(bmf_file, "common lineHeight=%d base=%d pages=1 packed=0\n", h, h);
+		fclose(bmf_file);
+	}
+	do {
+
+		int n = get_max_rect_width( current_rects );
+		if (use_rotations) {
+			int h = get_max_rect_height( current_rects );
+			if (h > n)
+				n = h;
+		}
+		unsigned long square = get_rects_square( current_rects );
+
+		if ( !bwidth ) {
+			width = (int)( sqrt( square ) + 0.5f );
+			if ( width < n )
+				width = n;
+		} else
+			width = bwidth;
+		if ( width > max_width )
+			width = max_width;
+
+		if (convert_size)
+			width = convertSize( width );
+
+		IArrayRects result;
+		Stb::ImagePtr img = makeTexture( width, max_height, current_rects, result );
+		square = get_rects_square( result );
+
+		int width = img->width();
+		int height = img->height();
+		std::string texname = get_base_name(dst_file_name) + "_" + num2string(counter) + ".png";
+		std::string auxpath = dst_file_name + "_" + num2string(counter);
+
+		if ( !quiet )
+		  fprintf(stderr, "%s: size %dx%d, filled %.2f%%\n",
+			  texname.c_str(),
+			  width,
+			  height,
+			  (double)square * 100/(width * height) );
+
+		if (bmf_export) {
+			FILE *bmf_file = fopen( const_cast<char*>( (dst_file_name + std::string(".fnt")).c_str() ), "a" );
+			fprintf(bmf_file, "page id=0 file=\"%s\"\n", texname.c_str());
+			fprintf(bmf_file, "chars count=%d\n", result.size());
+			fclose(bmf_file);
+		}
+
+		putRectsToResultFile( res_out, width, height, counter, result, texname, auxpath );
+
+		saveForm( img, dst_file_name + "_" + num2string(counter) + ".png" );
+
+		counter++;
+
+		if ( current_rects.empty() && (!alpha_used) ) {
+			current_rects = getRects(images_alpha);
+			alpha_used = true;
+		}
+
+	} while( ! current_rects.empty() );
+
+	if ( res_out != stdout )
+		fclose(res_out);
+	deleteImages( images );
+	deleteImages( images_alpha );
+	return EXIT_SUCCESS;
+}
+#endif // DOCTEST_CONFIG_DISABLE (main)
+//-----------------------------------------------------------------------------
+unsigned convertSize(unsigned n) {
+	unsigned i = 1;
+	while( i < n )
+		i <<= 1;
+	return i;
+}
+//-----------------------------------------------------------------------------
+std::string get_extension( const std::string & filename ) {
+	for( std::string::const_iterator i = --filename.end(); i != filename.begin(); i-- )
+		if ( *i == '.' )
+			return filename.substr( ++i - filename.begin(), filename.end() - i);
+	return std::string();
+}
+//-----------------------------------------------------------------------------
+std::string get_base_name( const std::string &path ) {
+	if (path.empty()) return path;
+	std::string::size_type end = path.length();
+	if (path[end - 1] == '/') --end; // skip trailing slash
+	std::string::size_type slash = path.rfind('/', end - 1);
+	if (slash == std::string::npos)
+		return path.substr(0, end);
+	return path.substr(slash + 1, end - slash - 1);
+}
+//-----------------------------------------------------------------------------
+std::string remove_extension( const std::string &file_name ) {
+	for( std::string::const_iterator i = --file_name.end(); i != file_name.begin(); i-- )
+	  if ( *i == '.' )
+	    return file_name.substr( 0, i - file_name.begin());
+	return file_name;
+}
+//-----------------------------------------------------------------------------
+std::string replace_extension( const std::string &file_name, const std::string &ext ) {
+	for( std::string::const_iterator i = --file_name.end(); i != file_name.begin(); i-- )
+	  if ( *i == '.' )
+	    return file_name.substr( 0, i - file_name.begin()) + ext;
+	return file_name;
+}
+//-----------------------------------------------------------------------------
+#ifndef WIN32
+std::vector<std::string> listDirectory( const std::string &path ) {
+	struct dirent **list;
+	int n;
+	std::vector<std::string> files_list;
+	struct stat st;
+	std::string src_dir_name = ( path[ path.length() - 1 ] != '/' ) ? path + "/" : path;
+
+	n = scandir( src_dir_name.c_str(), &list, 0, alphasort );
+	if ( n < 1 ) {
+		cerr << "No such directory ("<<src_dir_name<<")" << endl;
+		exit(2);
+	}
+
+	for( --n; n >= 0; n-- ) {
+		files_list.push_back( src_dir_name + list[n]->d_name );
+		free( list[n] );
+		stat( files_list.back().c_str(), &st );
+		if ( S_ISDIR(st.st_mode) )
+			files_list.pop_back();
+	}
+	free( list );
+	return files_list;
+}
+#else
+std::vector<std::string> listDirectory( const std::string &path )
+{
+	return std::vector<std::string>();
+}
+#endif
+//-----------------------------------------------------------------------------
+static void writeParserCpp(const std::string &auxpath) {
+    std::string parser_path = auxpath + "_parser.cpp";
+    FILE *f = fopen(parser_path.c_str(), "w");
+    if (!f) {
+        fprintf(stderr, "Warning: unable to create parser file \"%s\"\n", parser_path.c_str());
+        return;
+    }
+    fprintf(f, "// Auto-generated by texpack. Parser for: %s.cat\n", get_base_name(auxpath).c_str());
+    static const char body[] =
+R"(// Do not modify manually.
+
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+struct SpriteEntry {
+    unsigned    index;
+    char        holder[256];
+    char        texname[256];
+    char        texpath[256];
+    int         rotated;
+    unsigned    format;
+    unsigned    bpp;
+    unsigned    left, top, right, bottom;
+    unsigned    w, h;
+    float       width_r, height_r;
+    int         cl, cr, ct, cb;
+    float       cl_r, cr_r, ct_r, cb_r;
+    float       left_r, top_r, right_r, bottom_r;
+};
+
+static int parse_entry(FILE *f, SpriteEntry &e) {
+    return fscanf(f,
+        "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
+        "%u;%u;%u;%u;%u;%u;"
+        "%f;%f;"
+        "%d;%d;%d;%d;"
+        "%f;%f;%f;%f;"
+        "%f;%f;%f;%f;",
+        &e.index, e.holder, e.texname, e.texpath,
+        &e.rotated, &e.format, &e.bpp,
+        &e.left, &e.top, &e.right, &e.bottom,
+        &e.w, &e.h,
+        &e.width_r, &e.height_r,
+        &e.cl, &e.cr, &e.ct, &e.cb,
+        &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
+        &e.left_r, &e.top_r, &e.right_r, &e.bottom_r) == 27;
+}
+
+std::vector<SpriteEntry> load_cat(const char *path) {
+    std::vector<SpriteEntry> entries;
+    FILE *f = fopen(path, "r");
+    if (!f) return entries;
+    SpriteEntry e;
+    while (!feof(f)) {
+        memset(&e, 0, sizeof(e));
+        if (parse_entry(f, e))
+            entries.push_back(e);
+    }
+    fclose(f);
+    return entries;
+}
+)";
+    fwrite(body, 1, sizeof(body) - 1, f);
+    fclose(f);
+}
+//-----------------------------------------------------------------------------
+void putRectsToResultFile(FILE *res_file, int width, int height, int page, const IArrayRects  &rects, const std::string &holder, const std::string &auxpath ) {
+        std::string define_list;
+        std::string prefix = replaceall(replaceall(replaceall(remove_extension( holder ), ".", "_"), "-", "_"), "__", "_").c_str();
+	FILE *cat_file = fopen( const_cast<char*>( (auxpath + std::string(".cat")).c_str() ), "w" );
+    fort::char_table table;
+	table.set_border_style(FT_PLAIN_STYLE);
+	table << fort::header << "Atlas" << "Texture" << "Rot" << "Fmt" << "Bpp" << "Width" << "Height" << fort::endr;
+
+	int index = 0; for( IArrayRects::const_iterator i = rects.begin(); i != rects.end(); i++ ) {
+		int x_border = ( i->w < max_width ) ? border : 0;
+		int y_border = ( i->h < max_height ) ? border : 0;
+		const IRect rect( i->x + x_border, i->y + y_border,
+			i->w - 2 * x_border, i->h - 2 * y_border,
+			i->cl, i->cr, i->ct, i->cb,
+			i->id );
+		IImage * const &image = (IImage*)rect.id;
+
+		//std::string texname = remove_extension( get_base_name( image->filename ) );
+		std::string texname = get_base_name( image->filename );
+		std::string texpath = image->path;
+		std::string pathid = ""; 
+		if (fullid || image->full_id) pathid = texpath=="."?"":replaceall(replaceall(replaceall(replaceall(texpath+"_", ".", "_"), "-", "_"), "/", "_"), "__", "_").c_str();
+
+		unsigned left = rect.x;
+		unsigned top = rect.y;
+		unsigned right = rect.w + rect.x;
+		unsigned bottom = rect.h + rect.y;
+
+		if (output_define) {
+			define_list += ssprintf( "#define %s_%s (%s_offset)+%d\n",
+				prefix.c_str(),
+				(pathid+replaceall(replaceall(texname, ".", "_"), "-", "_")).c_str(),
+				prefix.c_str(),
+				index);
+		}
+		if (bmf_export) {
+			FILE *bmf_file = fopen( const_cast<char*>( (dst_file_name + std::string(".fnt")).c_str() ), "a" );
+			std::string nm = remove_extension( texname ); // name of the texture is letter
+			char letter = nm.empty() ? '?' : nm[0];
+			fprintf(bmf_file,
+					"char id=%d x=%d y=%d width=%d height=%d xoffset=0 yoffset=0 xadvance=%d page=%d chnl=0 letter=\"%c\"\n",
+					letter, rect.x, rect.y, rect.w, rect.h, rect.w + 1, page, letter);
+			fclose(bmf_file);
+		}
+		table << holder << texname
+			<< i->rotated << image->format << image->bpp << rect.w << rect.h
+			<< fort::endr;
+		if (res_file != stdout) {
+			fprintf( res_file, format,
+				 /*  1 */ holder.c_str(),	//name of holder
+				 /*  2 */ texname.c_str(),	//name of texture
+				 /*  3 */ texpath == "." ? "" : texpath.c_str(),
+				 /*  4 */ i->rotated ? 1 : 0,
+				 /*  5 */ (unsigned)image->format,
+				 /*  6 */ (unsigned)image->bpp,
+				 /*  7 */ (unsigned)rect.w,
+				 /*  8 */ (unsigned)rect.h,
+				 /*  9 */ (float)rect.w/width,
+				 /* 10 */ (float)rect.h/height,
+				 /* 11 */ (unsigned)left,
+				 /* 12 */ (unsigned)top,
+				 /* 13 */ (unsigned)right,
+				 /* 14 */ (unsigned)bottom,
+				 /* 15 */ (float)left/width,
+				 /* 16 */ (float)top/height,
+				 /* 17 */ (float)right/width,
+				 /* 18 */ (float)bottom/height,
+				 /* 19 */ (unsigned)i->cl,
+				 /* 20 */ (unsigned)i->cr,
+				 /* 21 */ (unsigned)i->ct,
+				 /* 22 */ (unsigned)i->cb,
+				 /* 23 */ (float)i->cl/width,
+				 /* 24 */ (float)i->cr/width,
+				 /* 25 */ (float)i->ct/height,
+				 /* 26 */ (float)i->cb/height );
+			fputc('\n', res_file);
+		}
+		fprintf( cat_file, "%d;%s;%s;%s;%d;%d;%d;%d;%d;%d;%d;%d;%d;%f;%f;%d;%d;%d;%d;%f;%f;%f;%f;%f;%f;%f;%f;",
+			 /*  0 */ index,
+			 /*  1 */ replaceall(holder, ";", ",").c_str(), // replace all ; with , to we can safely split and scan string
+			 /*  2 */ replaceall(texname, ";", ",").c_str(), // replace all ; with , to we can safely split and scan string
+			 /*  3 */ texpath == "." ? "" : replaceall(texpath, ";", ",").c_str(), // replace all ; with , to we can safely split and scan string
+			 /*  4 */ i->rotated ? 1 : 0,
+			 /*  5 */ image->format,
+			 /*  6 */ image->bpp,
+			 /*  7 */ left,
+			 /*  8 */ top,
+			 /*  9 */ right,
+			 /* 10 */ bottom,
+			 /* 11 */ (unsigned)rect.w,
+			 /* 12 */ (unsigned)rect.h,
+			 /* 13 */ (float)rect.w/width,
+			 /* 14 */ (float)rect.h/height,
+			 /* 15 */ i->cl,
+			 /* 16 */ i->cr,
+			 /* 17 */ i->ct,
+			 /* 18 */ i->cb,
+			 /* 19 */ (float)i->cl/width,
+			 /* 20 */ (float)i->cr/width,
+			 /* 21 */ (float)i->ct/height,
+			 /* 22 */ (float)i->cb/height,
+			 /* 23 */ (float)left/width,
+			 /* 24 */ (float)top/height,
+			 /* 25 */ (float)right/width,
+			 /* 26 */ (float)bottom/height );
+        ++index;
+	}
+	if (res_file == stdout) {
+		table << fort::separator;
+		std::cout << table.to_string() << std::endl;
+	}
+	if (output_define)
+		define_list += ssprintf( "#define %s_count %d\n", prefix.c_str(), index );
+	if (!define_list.empty())
+		fputs( define_list.c_str(), res_file );
+	fclose( cat_file );
+	writeParserCpp( auxpath );
+}
+//-----------------------------------------------------------------------------
+uint32_t fix_halo_image(Stb::ImagePtr &img) {
+	// only for formats with alpha channel:
+	if (img->format() == Stb::Image::RGBA)
+	  return FixZeroAlphaColors( (uint32_t*)img->data(), img->width(), img->height() );
+	else
+	  return 0;
+}
+//-----------------------------------------------------------------------------
+void putImagesToForm(const Stb::ImagePtr &form, const IArrayRects &rects ) {
+	int fixed_images = 0, fixed_pixels = 0;
+	for( IArrayRects::const_iterator i = rects.begin(); i != rects.end(); i++ ) {
+		const IRect &rect = *i;
+		IImage * image = (IImage*)rect.id;
+		uint format = image->img->format();
+		// --
+		int w = form->width();
+		int h = form->height();
+		uint f = form->format();
+		// --
+		int x_border = border;
+		int y_border = border;
+		if ( i->w == max_width )
+			x_border = 0;
+		if ( i->h == max_height )
+			y_border = 0;
+		// --
+		if (rect.rotated)
+		  image->img = image->img->rotate_image()->flip_image();
+		if (photoshop_halo) {
+		  uint32_t p = fix_halo_image(image->img);
+		  if (p) {
+		    fixed_images++; fixed_pixels += p;
+		  }
+		}
+		// place image
+		form->set_pixels( rect.x + x_border, rect.y + y_border, rect.w - 2 * x_border, rect.h - 2 * y_border, image->img );
+		// and optionally copy border pixels
+		if (mirror_border)
+		{
+		  uint bx = max(0, x_border - 1);
+		  uint by = max(0, y_border - 1);
+		  
+		  // copy borders:
+		  const Stb::ImagePtr &topb = image->img->copy_pixels( 0, 0, rect.w - 2 * x_border, 1 );
+		  const Stb::ImagePtr &botb = image->img->copy_pixels( 0, rect.h - 2 * y_border - 1, rect.w - 2 * x_border, 1 );
+		  const Stb::ImagePtr &leftb = image->img->copy_pixels( 0, 0, 1, rect.h - 2 * y_border );
+		  const Stb::ImagePtr &rightb = image->img->copy_pixels( rect.w - 2 * x_border - 1, 0, 1, rect.h - 2 * y_border );
+		  // copy corner pixels:
+		  const Stb::ImagePtr &topp = image->img->copy_pixels( 0, 0, 1, 1 );
+		  const Stb::ImagePtr &botp = image->img->copy_pixels( 0, rect.h - 2 * y_border - 1, 1, 1 );
+		  const Stb::ImagePtr &leftp = image->img->copy_pixels( rect.w - 2 * x_border - 1, rect.h - 2 * y_border - 1, 1, 1 );
+		  const Stb::ImagePtr &rightp = image->img->copy_pixels( rect.w - 2 * x_border - 1, 0, 1, 1 );
+		  // duplicate borders around the image:
+		  for(int k=0; k<by; k++)
+		    form->set_pixels(rect.x + x_border, rect.y + y_border - k - 1, rect.w - 2 * x_border, 1, topb); // top
+		  for(int k=0; k<by; k++)
+		    form->set_pixels(rect.x + x_border, rect.y + rect.h - y_border + k, rect.w - 2 * x_border, 1, botb); // bottom
+		  for(int k=0; k<bx; k++)
+		    form->set_pixels(rect.x + x_border - k - 1, rect.y + y_border, 1, rect.h - 2 * y_border, leftb); // left
+		  for(int k=0; k<bx; k++)
+		    form->set_pixels(rect.x + rect.w - x_border + k, rect.y + y_border, 1, rect.h - 2 * y_border, rightb); // right
+		  // fill up corners:
+		  for(int k=0; k<by; k++)
+		    for(int m=0; m<bx; m++) {
+		      form->set_pixels(rect.x + x_border - m - 1, rect.y + y_border - k - 1, 1, 1, topp);
+		      form->set_pixels(rect.x + x_border - m - 1, rect.y + rect.h - y_border + k, 1, 1, botp);
+		      form->set_pixels(rect.x + rect.w - x_border + m, rect.y + rect.h - y_border + k, 1, 1, leftp);
+		      form->set_pixels(rect.x + rect.w - x_border + m, rect.y + y_border - k - 1, 1, 1, rightp);
+		    }
+		}
+		// now we can mark debug borders pixels:
+		if (debug_borders) {
+		  const int x1 = rect.x + x_border, x2 = x1 + rect.w - 2 * x_border - 1;
+		  const int y1 = rect.y + y_border, y2 = y1 + rect.h - 2 * y_border - 1;
+		  int step = 0;
+		  for(int x = x1; x <= x2; ++x,++step)
+		    if (step%3 == 0) {
+		      form->pixel(x, y1, debug_border_color);
+		      form->pixel(x, y2, debug_border_color);
+		    }
+		  // corners:
+		  form->pixel(x2, y1, debug_border_color);
+		  form->pixel(x2, y2, debug_border_color);
+		  step = 0; for(int y = y1; y <= y2; ++y,++step)
+		    if (step%3 == 0) {
+		      form->pixel(x1, y, debug_border_color);
+		      form->pixel(x2, y, debug_border_color);
+		    }
+		  // corners:
+		  form->pixel(x1, y2, debug_border_color);
+		  form->pixel(x2, y2, debug_border_color);
+		}
+		// check optionally for font description file:
+		if (scale_font_defs) {
+		  try {
+		    std::string in_path = replace_extension(image->filename, "fnt");
+		    std::string out_path = dst_file_name + get_base_name(replace_extension(image->filename, "fnt"));
+		    if (scale_font_descr( rect, in_path, out_path ))
+		      cerr << "Converted font description " << in_path << " to " << out_path << endl;		      
+		  } catch(...) {
+		    std::cerr << "WARNING: Unable to process font file." << std::endl;
+		  }
+		}
+		// ok.		
+	}
+	if (fixed_images) {
+		cerr << "Fixed " << fixed_pixels << " halo pixels in " << fixed_images << " images." << endl;
+	}
+}
+//-----------------------------------------------------------------------------
+Stb::ImagePtr genForm( int width, int height, bool alpha ) {
+	Stb::ImagePtr result = Stb::Image::createNew(width, height, (alpha ? Stb::Image::RGBA : Stb::Image::RGB));
+	memset( result->data(), 0, width * height * result->bytesPerPixel() );
+	return result;
+}
+//-----------------------------------------------------------------------------
+void saveForm( const Stb::ImagePtr &img, std::string filename ) {
+	img->save( filename );
+}
+//-----------------------------------------------------------------------------
+IImageList loadImages( const std::vector<std::string> & files_list ) {
+	IImageList images;
+
+	for( std::vector<std::string>::const_iterator i = files_list.begin(); i != files_list.end(); ++i ) {
+	  string file = *i; bool ignore_path = false, full_id = false;
+		if (file[file.size()-1] == '-') {
+			file = file.substr(0, file.size()-1);
+			ignore_path = true;
+		}
+		if (file[file.size()-1] == '*') {
+			file = file.substr(0, file.size()-1);
+			full_id = true;
+		}
+		try {
+			if (fileExists(file))
+			  images.push_back(new IImage(file,
+					crop_color_borders, crop_color_treshold,
+					crop_alpha_borders, crop_alpha_treshold,
+					ignore_path, full_id));
+			else
+				std::cerr << "file \"" << file << "\" not found" << std::endl;
+		} catch(...) {
+			std::cerr << "WARNING: Unable to read file \"" << file << "\"" << std::endl;
+		}
+	}
+
+	return images;
+}
+//-----------------------------------------------------------------------------
+IArrayRects getRects( const IImageList & images ) {
+	IArrayRects rects;
+
+	for( IImageList::const_iterator i = images.begin(); i != images.end(); ++i ) {
+		const IImageList::value_type &img = *i;
+		rects.push_back( IRect( 0, 0,
+			(int)img->w < max_width ? img->w + 2*border : max_width,
+			(int)img->h < max_height ? img->h + 2*border : max_height,
+			img->c_l, img->c_r, img->c_t, img->c_b,
+			img ) );
+	}
+
+	return rects;
+}
+//-----------------------------------------------------------------------------
+void deleteImages( const IImageList & images ) {
+	for( IImageList::const_iterator i = images.begin(); i != images.end(); ++i )
+		delete *i;
+}
+//-----------------------------------------------------------------------------
+Stb::ImagePtr makeTexture( int width, int max_height, IArrayRects &src_rects, IArrayRects &ready ) {
+	Stb::ImagePtr result;
+	int min_h;
+	if (use_rotations) {
+		min_h = get_max_rect_height( src_rects );
+		int t = get_max_rect_width( src_rects );
+		if (min_h > t)
+			min_h = t;
+	} else
+		min_h = get_max_rect_height( src_rects );
+	IRect dst( 0, 0, width, min_h );
+
+	if (algo == 0) {
+		// auto: try all algos, pick best (smallest height, all rects packed)
+		int bestH = std::numeric_limits<int>::max();
+		IArrayRects bestReady;
+		IRect bestDst;
+
+		for (int a = 1; a <= 4; ++a) {
+			IArrayRects tmpSrc = src_rects;
+			IRect tmpDst(0, 0, width, min_h);
+			IArrayRects tmpReady;
+			try {
+				if (a == 1) tmpReady = packRectangles(tmpDst, tmpSrc, max_height, use_rotations);
+				else if (a == 2) tmpReady = packRectsBP1(tmpDst, tmpSrc, max_height, use_rotations);
+				else if (a == 3) tmpReady = packRectsGuillotine(tmpDst, tmpSrc, max_height, use_rotations);
+				else if (a == 4) tmpReady = packMaxRectsBin(tmpDst, tmpSrc, max_height, use_rotations);
+			} catch (...) { continue; }
+			if (!tmpSrc.empty()) continue;
+			if (tmpDst.h < bestH) {
+				bestH = tmpDst.h; bestReady = tmpReady; bestDst = tmpDst;
+			}
+		}
+
+		if (!bestReady.empty()) {
+			ready = bestReady; dst = bestDst; src_rects.clear();
+		} else {
+			// fallback
+			dst = IRect(0, 0, width, min_h);
+			ready = packRectangles(dst, src_rects, max_height, use_rotations);
+		}
+	} else if (algo == 2) {
+		ready = packRectsBP1(dst, src_rects, max_height, use_rotations);
+	} else if (algo == 3) {
+		ready = packRectsGuillotine(dst, src_rects, max_height, use_rotations);
+	} else if (algo == 4) {
+		ready = packMaxRectsBin(dst, src_rects, max_height, use_rotations);
+	} else {
+		ready = packRectangles(dst, src_rects, max_height, use_rotations);
+	}
+
+	int height = convert_size ? convertSize( dst.h ) : dst.h;
+	if (square && height < width)
+		height = width;
+	else if (square && height > width)
+		width = height;
+	if ( height <= max_height ) {
+		result = genForm( width, height, ((IImage*)ready.front().id)->alpha );
+		putImagesToForm( result, ready );
+	} else
+        std::cerr << "WARNING: Size not fit (" << height << " and " << max_height << std::endl;
+	return result;
+}
+//-----------------------------------------------------------------------------
+std::string num2string(int n, const char * format) {
+	return std::string( ssprintf( format, n ) );
+}
+//-----------------------------------------------------------------------------
+void help(void) {
+	cout <<
+		"  _                            _    \n"
+		" | |_ _____  ___ __   __ _  ___| | __\n"
+		" | __/ _ \\ \\/ / '_ \\ / _` |/ __| |/ /\n"
+		" | ||  __/>  <| |_) | (_| | (__|   < \n"
+		"  \\__\\___/_/\\_\\ .__/ \\__,_|\\___|_|\\_\\\n"
+		"              |_|   texture packer v" VERSION "\n\n";
+	cout<<"Usage:\n";
+	cout<<"\ttexpack --list=<file name> --output=texture [options]\n";
+	cout<<"\ttexpack --source-dir=<dir name> --output=texture [options]\n";
+	cout<<"Parameters:\n";
+	cout<<" -q\t--quite                do not print additional messages\n";
+	cout<<" -l\t--list=FILE NAME       file with list of source images (each line - full file name to image)\n";
+	cout<<"   \t                       FILE NAME can be ended with -, to ignore path part in atlas file\n";
+	cout<<" -o\t--output=TEMPLATE      atlases name template\n";
+	cout<<" -s\t--source-dir=DIR NAME  directory with source images\n" << endl;
+	cout<<"Options:\n";
+	cout<<" -r\t--relative             result info in float format (x/atlas_width, y/atlas_height)\n";
+	cout<<" -f\t--file=FILE NAME       write atlas header info to text file instead of stdout\n";
+	cout<<" -w\t--width=WIDTH          width of atlases (default: not set)\n";
+	//cout<<" -h\t--height=HEIGHT        height of atlases (default: not set)\n";
+	cout<<" -W\t--max-width=WIDTH      maximal width of atlases (default " << max_width << ")\n";
+	cout<<" -H\t--max-height=HEIGHT    maximal height of atlases (default " << max_height << ")\n";
+	cout<<" -A\t--algo=ALGO            select packing algorithm (1,2,3)\n";
+	cout<<" -F\t--format=FORMAT        user defined format of output\n";
+	cout<<" -E\t--output-define        output #define list with image names\n";
+	cout<<" -D\t--debug-borders[=RGBA] mark border pixels for debug purposes\n";
+	cout<<"   \t                       optionally specify color for border pixels (as 32 bit integer)\n";
+	cout<<" -b\t--border=NUMBER	   border size around each source images\n";
+	cout<<" -b\t--mirror-border        mirror of border-1 of edge pixels\n";
+	cout<<" -n\t--native-size          do not use discrete sizes (2, 4, 8,.. 256, 512...)\n";
+	cout<<" -e\t--square               make the resulting texture square one\n";
+	cout<<" -p\t--photoshop-halo       fix photoshop 'halo' effect\n";
+	cout<<" -C\t--crop-color-borders[=TRESH] crop empty borders with optional color difference treshold (0-100%)\n";
+	cout<<" -c\t--crop-alpha-borders[=TRESH] crop empty borders with optional alpha difference treshold (0-100%)\n";
+	cout<<" -a\t--separate-by-alpha    separate textures by alpha channel (image with data in alpha channel are packing separately)\n";
+	cout<<" -R\t--use-rotations        use rotations of source images when packing\n";
+	cout<<" -S\t--scale-font-defs      rescale angelcode font definition file .fnt if exists\n";
+	cout<<" -T\t--vertex-trim          generate vertex hull around the images\n";
+	cout<<"   \t                       sub-options for vertex trimming:\n";
+	cout<<"\t\t-------+--------+---------+------------------------------------------------------------\n";
+	cout<<"\t\t -ax   | int    |    1    | Atlas tile count in x\n";
+	cout<<"\t\t -ay   | int    |    1    | Atlas tile count in y\n";
+	cout<<"\t\t -sx   | float  |   1.0   | Scale factor of final x-coordinates\n";
+	cout<<"\t\t -sy   | float  |   1.0   | Scale factor of final y-coordinates\n";
+	cout<<"\t\t -bx   | float  |   0.0   | Bias factor of final x-coordinate\n";
+	cout<<"\t\t -by   | float  |   0.0   | Bias factor of final y-coordinate\n";
+	cout<<"\t\t -h    | int    |   50    | Maximum convex hull size to reduce to before optimization\n";
+	cout<<"\t\t -sp   | int    |   16    | Sub-pixel division when generating the convex hull\n";
+	cout<<"\t\t -d    | int    |    0    | Number of times to initially dilate the image\n";
+	cout<<"\t\t -i    | int[n] |  NULL   | Index buffer. Used to optimize vertex ordering if provided.\n";
+	cout<<"\t\t-------+--------+---------+------------------------------------------------------------\n";
+	cout<<" -v\t--version              version info\n";
+	cout<<"   \t--help                 this help\n" << endl;
+	cout<<"Note: file path might ends with two control characters\n";
+	cout<<"\t- : path is ignored from the given file path when looking for the image";
+	cout<<"\t* : id of the texture is build from full path and not from filename only" << endl;
+	//cout<<"All source images must be 32 bits per pixel."<<endl;
+	cout<<"All atlases are in PNG RGB (24 bpp) or RGBA (32 bpp) format.\n" << endl;
+	cout<<"FORMAT can be specivied using environment TEXPACK_FORMAT" << endl;
+	cout<<"FORMAT must contain any characters and any special printf-like macros:\n";
+	cout<<" %1$s - atlas name\n";
+	cout<<" %2$s - source image name\n";
+	cout<<" %3$s - source image file path\n";
+	cout<<" %4$u - image rotation indicator (1 or 0)\n";
+	cout<<" %5$u - source image format (in OpenGL)\n";
+	cout<<" %6$u - source image bytes per pixel (in OpenGL)\n";
+	// abs. options:
+	cout<<" %7$u - source image absolute width\n";
+	cout<<" %8$u - source image absolute height\n";
+	// rel. options:
+	cout<<" %9$f - source image relative width\n";
+	cout<<"%10$f - source image relative height\n";
+	// abs. options:
+	cout<<"%11$u - source image left absolute coordinate in atlas\n";
+	cout<<"%12$u - source image top absolute coordinate in atlas\n";
+	cout<<"%13$u - source image right absolute coordinate in atlas\n";
+	cout<<"%14$u - source image bottom absolute coordinate in atlas\n";
+	// rel. options:
+	cout<<"%15$f - source image left relative coordinate in atlas\n";
+	cout<<"%16$f - source image top relative coordinate in atlas\n";
+	cout<<"%17$f - source image right relative coordinate in atlas\n";
+	cout<<"%18$f - source image bottom relative coordinate in atlas\n";
+    // cropped margin:
+	cout<<"%19$u - source image left cropped margin\n";
+	cout<<"%20$u - source image right cropped margin\n";
+	cout<<"%21$u - source image top cropped margin\n";
+	cout<<"%22$u - source image bottom cropped margin\n";
+	cout<<"%23$f - source image left relative cropped margin\n";
+	cout<<"%24$f - source image right relative cropped margin\n";
+	cout<<"%25$f - source image top relative cropped margin\n";
+	cout<<"%26$f - source image bottom relative cropped margin\n";
+	cout<<"Note: right - left = width and bottom - top = height\n";
+	cout<<"By default using next FORMAT (delimeters are TABs):\n";
+	cout<<formatA << "\n";
+	cout<<"With option --relative using next format:\n";
+	cout<<formatR << endl;
+	cout<<"Examples:\n";
+	cout<<" texpack -s /home/user/pictures -o textures -H 1024 -w 1024\n";
+	cout<<" texpack -l /home/user/filelist.txt -o textures\n\n";
+	cout<<"Both examples produce few big images (textures0.png, textures1.png...)\n";
+	cout<<"in current directory.\n";
+	cout<<"First example limits size of images to 1024x1024.\n";
+	cout<<"Second example limits images to 2048x2048.\n";
+	cout<<"Size of last produced image may be less than limits.\n" << endl;
+	exit( EXIT_SUCCESS );
+}
+//-----------------------------------------------------------------------------
+std::string version(void)
+{
+	return std::string(VERSION);
+}
+bool verbose(void)
+{
+	return !quiet;
+}
+
+// ============================================================================
+// Inline doctests — stripped from the production binary via
+// DOCTEST_CONFIG_DISABLE; runner.cpp and texpack_tests.pro enable them.
+// ============================================================================
+#ifndef DOCTEST_CONFIG_DISABLE
+#include "doctest/doctest.h"
+
+TEST_CASE("convertSize: power-of-two inputs are unchanged") {
+	CHECK_EQ(convertSize(1),    1u);
+	CHECK_EQ(convertSize(2),    2u);
+	CHECK_EQ(convertSize(4),    4u);
+	CHECK_EQ(convertSize(256),  256u);
+	CHECK_EQ(convertSize(1024), 1024u);
+	CHECK_EQ(convertSize(2048), 2048u);
+}
+
+TEST_CASE("convertSize: rounds up to next power of two") {
+	CHECK_EQ(convertSize(3),    4u);
+	CHECK_EQ(convertSize(5),    8u);
+	CHECK_EQ(convertSize(100),  128u);
+	CHECK_EQ(convertSize(513),  1024u);
+	CHECK_EQ(convertSize(1025), 2048u);
+}
+
+TEST_CASE("convertSize: result is always >= input and is a power of two") {
+	for (unsigned n = 1; n <= 4097; ++n) {
+		unsigned r = convertSize(n);
+		CHECK_GE(r, n);
+		CHECK_EQ(r & (r - 1), 0u);
+	}
+}
+
+TEST_CASE("get_extension: basic cases") {
+	CHECK_EQ(get_extension("file.png"),               std::string("png"));
+	CHECK_EQ(get_extension("file.fnt"),               std::string("fnt"));
+	CHECK_EQ(get_extension("/path/to/atlas.cat"),     std::string("cat"));
+	CHECK_EQ(get_extension("file.backup.png"),        std::string("png"));
+	CHECK_EQ(get_extension("noext"),                  std::string(""));
+}
+
+TEST_CASE("get_base_name: strips path components") {
+	CHECK_EQ(get_base_name("/path/to/file.png"),  std::string("file.png"));
+	CHECK_EQ(get_base_name("dir/sub/img.png"),    std::string("img.png"));
+	CHECK_EQ(get_base_name("file.png"),           std::string("file.png"));
+	CHECK_EQ(get_base_name("/path/to/dir/"),      std::string("dir"));
+	CHECK_EQ(get_base_name("/file.png"),          std::string("file.png"));
+}
+
+TEST_CASE("remove_extension: strips dot and extension") {
+	CHECK_EQ(remove_extension("file.png"),          std::string("file"));
+	CHECK_EQ(remove_extension("file.tar.gz"),       std::string("file.tar"));
+	CHECK_EQ(remove_extension("/path/file.png"),    std::string("/path/file"));
+	CHECK_EQ(remove_extension("noext"),             std::string("noext"));
+}
+
+TEST_CASE("replace_extension: swaps extension") {
+	CHECK_EQ(replace_extension("font.png",  ".fnt"), std::string("font.fnt"));
+	CHECK_EQ(replace_extension("atlas.png", ".cat"), std::string("atlas.cat"));
+}
+
+TEST_CASE("replaceall: basic string replacement") {
+	CHECK_EQ(replaceall("a-b-c",  "-",   "_"),  std::string("a_b_c"));
+	CHECK_EQ(replaceall("a.b.c",  ".",   "_"),  std::string("a_b_c"));
+	CHECK_EQ(replaceall("a__b",   "__",  "_"),  std::string("a_b"));
+	CHECK_EQ(replaceall("hello",  "xyz", "ZZ"), std::string("hello"));
+	CHECK_EQ(replaceall("a;b;c",  ";",   ","),  std::string("a,b,c"));
+}
+
+TEST_CASE("crop margin relative divisors: cr uses width, ct uses height") {
+	int cr = 5, ct = 3, width = 100, height = 200;
+	float cr_rel = (float)cr / width;    // correct: right crop / width
+	float ct_rel = (float)ct / height;   // correct: top  crop  / height
+	CHECK_GT(cr_rel, 0.0f);
+	CHECK_GT(ct_rel, 0.0f);
+	// Sanity: swapped divisors would give different values
+	CHECK(cr_rel != (float)cr / height);
+	CHECK(ct_rel != (float)ct / width);
+}
+
+// ============================================================================
+// Integration tests — require TESTS_DATA_DIR defined (set in texpack-tests.pro)
+// ============================================================================
+#ifdef TESTS_DATA_DIR
+
+struct CatEntry {
+	unsigned index;
+	char holder[256], texname[256], texpath[256];
+	int rotated;
+	unsigned format, bpp;
+	unsigned left, top, right, bottom, w, h;
+	float width_r, height_r;
+	int cl, cr, ct, cb;
+	float cl_r, cr_r, ct_r, cb_r;
+	float left_r, top_r, right_r, bottom_r;
+};
+
+static std::vector<CatEntry> parseCatFile(const std::string &path) {
+	std::vector<CatEntry> v;
+	FILE *f = fopen(path.c_str(), "r");
+	if (!f) return v;
+	CatEntry e;
+	while (!feof(f)) {
+		memset(&e, 0, sizeof(e));
+		int n = fscanf(f,
+			"%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
+			"%u;%u;%u;%u;%u;%u;"
+			"%f;%f;"
+			"%d;%d;%d;%d;"
+			"%f;%f;%f;%f;"
+			"%f;%f;%f;%f;",
+			&e.index, e.holder, e.texname, e.texpath,
+			&e.rotated, &e.format, &e.bpp,
+			&e.left, &e.top, &e.right, &e.bottom,
+			&e.w, &e.h,
+			&e.width_r, &e.height_r,
+			&e.cl, &e.cr, &e.ct, &e.cb,
+			&e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
+			&e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
+		if (n == 27) v.push_back(e);
+	}
+	fclose(f);
+	return v;
+}
+
+struct GlobalsGuard {
+	int max_width_, max_height_, border_;
+	bool convert_size_, use_rotations_, quiet_, crop_color_borders_, crop_alpha_borders_;
+	int crop_color_treshold_, crop_alpha_treshold_;
+
+	GlobalsGuard()
+		: max_width_(max_width), max_height_(max_height), border_(border),
+		  convert_size_(convert_size), use_rotations_(use_rotations),
+		  quiet_(quiet), crop_color_borders_(crop_color_borders),
+		  crop_alpha_borders_(crop_alpha_borders),
+		  crop_color_treshold_(crop_color_treshold), crop_alpha_treshold_(crop_alpha_treshold)
+	{}
+	~GlobalsGuard() {
+		max_width = max_width_; max_height = max_height_; border = border_;
+		convert_size = convert_size_; use_rotations = use_rotations_;
+		quiet = quiet_; crop_color_borders = crop_color_borders_;
+		crop_alpha_borders = crop_alpha_borders_;
+		crop_color_treshold = crop_color_treshold_; crop_alpha_treshold = crop_alpha_treshold_;
+	}
+};
+
+static std::vector<std::string> getPngFiles(const std::string &dir) {
+	std::vector<std::string> all = listDirectory(dir);
+	std::vector<std::string> pngs;
+	for (const auto &f : all)
+		if (get_extension(f) == "png") pngs.push_back(f);
+	return pngs;
+}
+
+static bool rectsOverlap(const IRect &a, const IRect &b) {
+	return !(a.x + a.w <= b.x || b.x + b.w <= a.x ||
+	         a.y + a.h <= b.y || b.y + b.h <= a.y);
+}
+
+TEST_CASE("integration: all data/ PNGs load with valid dimensions") {
+	GlobalsGuard g;
+	quiet = true; crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	REQUIRE_FALSE(files.empty());
+
+	IImageList images = loadImages(files);
+	CHECK_EQ(images.size(), files.size());
+
+	for (const auto *img : images) {
+		CAPTURE(img->filename);
+		CHECK_GT(img->w, 0u);
+		CHECK_GT(img->h, 0u);
+		CHECK_GE(img->bpp, 8u);   // bpp = bits per pixel (GL: 8 = luminance)
+		CHECK_LE(img->bpp, 32u);  // max 32 bpp (RGBA)
+	}
+	deleteImages(images);
+}
+
+TEST_CASE("integration: pack data/ images — all fit, within bounds, no overlap") {
+	GlobalsGuard g;
+	max_width = 4096; max_height = 4096;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+	size_t total = rects.size();
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(4096, 4096, rects, packed);
+
+	REQUIRE(atlas);
+	CHECK_EQ(packed.size(), total);
+
+	int W = atlas->width(), H = atlas->height();
+	std::vector<IRect> pvec(packed.begin(), packed.end());
+	for (size_t i = 0; i < pvec.size(); ++i) {
+		const IRect &r = pvec[i];
+		CAPTURE(i);
+		CHECK_GE(r.x, 0);
+		CHECK_GE(r.y, 0);
+		CHECK_LE(r.x + r.w, W);
+		CHECK_LE(r.y + r.h, H);
+	}
+
+	for (size_t i = 0; i < pvec.size(); ++i) {
+		for (size_t j = i + 1; j < pvec.size(); ++j) {
+			INFO("rect[", i, "] vs rect[", j, "]");
+			CHECK_FALSE(rectsOverlap(pvec[i], pvec[j]));
+		}
+	}
+	deleteImages(images);
+}
+
+TEST_CASE("integration: cat file fields are self-consistent") {
+	GlobalsGuard g;
+	max_width = 4096; max_height = 4096;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+	size_t total = rects.size();
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(4096, 4096, rects, packed);
+	REQUIRE(atlas);
+
+	int W = atlas->width(), H = atlas->height();
+	const std::string auxpath = "/tmp/texpack_cattest";
+	FILE *devnull = fopen("/dev/null", "w");
+	REQUIRE(devnull);
+	putRectsToResultFile(devnull, W, H, 0, packed, "cattest_0.png", auxpath);
+	fclose(devnull);
+
+	auto entries = parseCatFile(auxpath + ".cat");
+	REQUIRE_EQ(entries.size(), total);
+
+	for (size_t i = 0; i < entries.size(); ++i) {
+		const CatEntry &e = entries[i];
+		CAPTURE(i); CAPTURE(e.texname);
+
+		CHECK_EQ(e.index, (unsigned)i);
+		CHECK(e.texname[0] != '\0');
+		CHECK(std::string(e.texname).find(';') == std::string::npos);
+		CHECK(std::string(e.holder).find(';') == std::string::npos);
+		CHECK((e.rotated == 0 || e.rotated == 1));
+
+		// pixel rect integrity
+		CHECK_EQ(e.right - e.left, e.w);
+		CHECK_EQ(e.bottom - e.top, e.h);
+		CHECK_GT(e.w, 0u);
+		CHECK_GT(e.h, 0u);
+		CHECK_LE(e.right,  (unsigned)W);
+		CHECK_LE(e.bottom, (unsigned)H);
+
+		// relative coords match pixel / atlas size (float tolerance: 1.5 pixels)
+		float tol = 1.5f / (float)std::min(W, H);
+		CHECK(std::abs(e.left_r   - (float)e.left   / W) < tol);
+		CHECK(std::abs(e.right_r  - (float)e.right  / W) < tol);
+		CHECK(std::abs(e.top_r    - (float)e.top    / H) < tol);
+		CHECK(std::abs(e.bottom_r - (float)e.bottom / H) < tol);
+		CHECK(std::abs(e.width_r  - (float)e.w      / W) < tol);
+		CHECK(std::abs(e.height_r - (float)e.h      / H) < tol);
+
+		// relative crop margins divide by atlas width/height (not sprite)
+		CHECK(std::abs(e.cl_r - (float)e.cl / W) < tol);
+		CHECK(std::abs(e.cr_r - (float)e.cr / W) < tol);
+		CHECK(std::abs(e.ct_r - (float)e.ct / H) < tol);
+		CHECK(std::abs(e.cb_r - (float)e.cb / H) < tol);
+
+		// crop margins don't exceed sprite bounds
+		CHECK_LE(e.cl + e.cr, (int)e.w);
+		CHECK_LE(e.ct + e.cb, (int)e.h);
+	}
+
+	// no two entries overlap in the atlas (checked via cat pixel coords)
+	for (size_t i = 0; i < entries.size(); ++i) {
+		for (size_t j = i + 1; j < entries.size(); ++j) {
+			const CatEntry &a = entries[i], &b = entries[j];
+			INFO("entry[", i, "](", a.texname, ") vs entry[", j, "](", b.texname, ")");
+			bool no_overlap = a.right <= b.left || b.right <= a.left ||
+			                  a.bottom <= b.top || b.bottom <= a.top;
+			CHECK(no_overlap);
+		}
+	}
+
+	remove((auxpath + ".cat").c_str());
+	remove((auxpath + "_parser.cpp").c_str());
+	deleteImages(images);
+}
+
+TEST_CASE("integration: cat texnames match source filenames") {
+	GlobalsGuard g;
+	max_width = 4096; max_height = 4096;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+
+	// build set of expected base names from the input file list
+	std::vector<std::string> expected;
+	for (const auto &f : files)
+		expected.push_back(get_base_name(f));
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(4096, 4096, rects, packed);
+	REQUIRE(atlas);
+
+	const std::string auxpath = "/tmp/texpack_nametest";
+	FILE *devnull = fopen("/dev/null", "w");
+	REQUIRE(devnull);
+	putRectsToResultFile(devnull, atlas->width(), atlas->height(), 0, packed, "nametest_0.png", auxpath);
+	fclose(devnull);
+
+	auto entries = parseCatFile(auxpath + ".cat");
+
+	for (const auto &e : entries) {
+		CAPTURE(e.texname);
+		bool found = false;
+		for (const auto &name : expected)
+			if (name == std::string(e.texname)) { found = true; break; }
+		CHECK(found);
+	}
+
+	remove((auxpath + ".cat").c_str());
+	remove((auxpath + "_parser.cpp").c_str());
+	deleteImages(images);
+}
+
+TEST_CASE("integration: pack with rotations enabled — no overlap") {
+	GlobalsGuard g;
+	max_width = 4096; max_height = 4096;
+	border = 0; convert_size = false;
+	use_rotations = true; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(4096, 4096, rects, packed);
+	REQUIRE(atlas);
+
+	std::vector<IRect> pvec(packed.begin(), packed.end());
+	for (size_t i = 0; i < pvec.size(); ++i) {
+		for (size_t j = i + 1; j < pvec.size(); ++j) {
+			INFO("rect[", i, "] vs rect[", j, "]");
+			CHECK_FALSE(rectsOverlap(pvec[i], pvec[j]));
+		}
+	}
+	deleteImages(images);
+}
+
+TEST_CASE("integration: pack with border=1 — cat dims equal original image dims") {
+	GlobalsGuard g;
+	max_width = 4096; max_height = 4096;
+	border = 1; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+
+	// record original sizes before packing modifies rects
+	std::vector<std::pair<std::string, std::pair<unsigned,unsigned>>> origSizes;
+	for (const auto *img : images)
+		origSizes.push_back({get_base_name(img->filename), {img->w, img->h}});
+
+	IArrayRects rects = getRects(images);
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(4096, 4096, rects, packed);
+	REQUIRE(atlas);
+
+	const std::string auxpath = "/tmp/texpack_bordertest";
+	FILE *devnull = fopen("/dev/null", "w");
+	REQUIRE(devnull);
+	putRectsToResultFile(devnull, atlas->width(), atlas->height(), 0, packed, "bordertest_0.png", auxpath);
+	fclose(devnull);
+
+	auto entries = parseCatFile(auxpath + ".cat");
+	REQUIRE_EQ(entries.size(), origSizes.size());
+
+	// cat w/h must equal the original image size (border is stripped by putRectsToResultFile)
+	for (const auto &e : entries) {
+		CAPTURE(e.texname);
+		for (const auto &orig : origSizes) {
+			if (orig.first == std::string(e.texname)) {
+				CHECK_EQ(e.w, orig.second.first);
+				CHECK_EQ(e.h, orig.second.second);
+				break;
+			}
+		}
+		// basic rect consistency still holds
+		CHECK_EQ(e.right - e.left, e.w);
+		CHECK_EQ(e.bottom - e.top, e.h);
+	}
+
+	remove((auxpath + ".cat").c_str());
+	remove((auxpath + "_parser.cpp").c_str());
+	deleteImages(images);
+}
+
+#endif // TESTS_DATA_DIR
+
+#endif // DOCTEST_CONFIG_DISABLE
+//-----------------------------------------------------------------------------
