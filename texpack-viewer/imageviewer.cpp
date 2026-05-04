@@ -15,6 +15,7 @@
 #include <QMenuBar>
 #include <QMenu>
 #include <QAction>
+#include <QVBoxLayout>
 #include <QFileDialog>
 #include <QSettings>
 
@@ -101,6 +102,25 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     m_iconsView = new IconsView(iconsScrollContents);
     iconsLayout->addWidget(m_iconsView);
 
+    // Fix icon strip to its natural height so the splitter doesn't resize it
+    iconsScrollArea->setFixedHeight(m_iconsView->sizeHint().height() + 4);
+
+    // Move filePathLabel from the top of verticalLayout to just above catTable
+    verticalLayout->removeWidget(filePathLabel);
+    {
+        QWidget *catSection = new QWidget;
+        QVBoxLayout *cl = new QVBoxLayout(catSection);
+        cl->setContentsMargins(0, 0, 0, 0);
+        cl->setSpacing(2);
+        cl->addWidget(filePathLabel);
+        cl->addWidget(catTable);
+        // catTable was at index 2 in mainSplitter — reparenting removes it automatically
+        mainSplitter->addWidget(catSection);
+    }
+
+    // Give the atlas view ~75% of the horizontal space in viewSplitter
+    viewSplitter->setSizes({750, 250});
+
     rectLabel->hide();
     pixelLabel->hide();
 
@@ -125,9 +145,12 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
         catTable->setCurrentCell(idx, 0);
     });
 
+    connect(reloadButton, &QPushButton::clicked, this, &ImageViewer::reloadCurrent);
+    connect(closeButton,  &QPushButton::clicked, this, &QWidget::close);
+
     buildMenuBar();
 
-    setWindowTitle(QString("Texture Atlas Viewer  v%1 build %2")
+    setWindowTitle(QString("Texture Atlas Viewer  (v%1, build %2)")
                    .arg(APP_VERSION).arg(APP_BUILD));
 }
 
@@ -157,7 +180,8 @@ void ImageViewer::loadAtlas(const QString &imagePath)
 
 void ImageViewer::loadCat(const QString &catPath)
 {
-    setWindowTitle(QString("Texture Atlas Viewer  v%1 build %2  —  %3")
+    m_currentCatPath = catPath;
+    setWindowTitle(QString("Texture Atlas Viewer  (v%1, build %2)  —  %3")
                    .arg(APP_VERSION).arg(APP_BUILD)
                    .arg(QFileInfo(catPath).fileName()));
     filePathLabel->setText(catPath);
@@ -347,6 +371,14 @@ void ImageViewer::openFile()
         loadCat(path);
     else
         loadAtlas(path);
+}
+
+void ImageViewer::reloadCurrent()
+{
+    if (m_currentCatPath.isEmpty())
+        return;
+    m_image = QImage();
+    loadCat(m_currentCatPath);
 }
 
 void ImageViewer::openRecentFile()

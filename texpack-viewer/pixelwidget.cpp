@@ -95,7 +95,7 @@ void PixelWidget::paintEvent(QPaintEvent *)
 
     // Draw the grid on top.
     if (m_gridActive) {
-        p.setPen(m_gridActive == 1 ? Qt::black : Qt::white);
+        p.setPen(m_gridActive == 1 ? QColor(128, 128, 128) : Qt::white);
         int incr = m_gridSize * zoomValue();
         for (int x=0; x<w; x+=incr)
             p.drawLine(x, 0, x, h);

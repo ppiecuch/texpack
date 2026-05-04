@@ -48,6 +48,7 @@ private slots:
     void onSpriteSelected(int row, int col, int prevRow, int prevCol);
     void openFile();
     void openRecentFile();
+    void reloadCurrent();
 
 private:
     void applyCheckerboard(QWidget *w);
@@ -64,6 +65,8 @@ private:
     IconsView   *m_iconsView;
 
     QVector<CatEntry> m_catEntries;
+
+    QString      m_currentCatPath;
 
     QMenu       *m_recentMenu  = nullptr;
     QStringList  m_recentFiles;

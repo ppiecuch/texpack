@@ -164,7 +164,7 @@
     </widget>
    </item>
    <item>
-    <layout class="QHBoxLayout" name="horizontalLayout_2">
+    <layout class="QHBoxLayout" name="horizontalLayout">
      <item>
       <widget class="QLabel" name="label_2">
        <property name="text">
@@ -200,7 +200,7 @@
         <string>Y:</string>
        </property>
        <property name="buddy">
-        <cstring>xSpinBox</cstring>
+        <cstring>ySpinBox</cstring>
        </property>
       </widget>
      </item>
@@ -226,34 +226,17 @@
      <item>
       <widget class="QLabel" name="pixelLabel">
        <property name="text">
-        <string>TextLabel</string>
+        <string/>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QLabel" name="rectLabel">
        <property name="text">
-        <string>TextLabel</string>
+        <string/>
        </property>
       </widget>
      </item>
-     <item>
-      <spacer name="horizontalSpacer">
-       <property name="orientation">
-        <enum>Qt::Horizontal</enum>
-       </property>
-       <property name="sizeHint" stdset="0">
-        <size>
-         <width>40</width>
-         <height>20</height>
-        </size>
-       </property>
-      </spacer>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="horizontalLayout">
      <item>
       <widget class="QLabel" name="lowerLabel">
        <property name="text">
@@ -336,14 +319,8 @@
      </item>
      <item>
       <widget class="QSpinBox" name="zoomSpinBox">
-       <property name="specialValueText">
-        <string/>
-       </property>
        <property name="suffix">
         <string>x</string>
-       </property>
-       <property name="prefix">
-        <string/>
        </property>
        <property name="minimum">
         <number>1</number>
@@ -351,11 +328,35 @@
        <property name="maximum">
         <number>15</number>
        </property>
-       <property name="singleStep">
-        <number>1</number>
-       </property>
        <property name="value">
         <number>1</number>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="horizontalSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="reloadButton">
+       <property name="text">
+        <string>Reload</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="closeButton">
+       <property name="text">
+        <string>Close</string>
        </property>
       </widget>
      </item>
