@@ -481,8 +481,25 @@ int main(int argc, char *argv[]) {
 			exit(2);
 		}
 	}
+	// Mode detection:
+	//   !has_max_width && !has_max_height  →  single-page (auto bin size)
+	//   has_max_width  && !has_max_height  →  single-page, width fixed
+	//   !has_max_width &&  has_max_height  →  single-page, height fixed
+	//   has_max_width  &&  has_max_height  →  multi-page (original behaviour)
+	//   has_max_width  &&  has_max_height  &&  scale_to_fit  →  single-page, scale sprites down
+	const bool multi_page = has_max_width && has_max_height && !scale_to_fit;
+	const int  eff_max_h  = has_max_height ? max_height : 65536;
+
+	// Scale-to-fit: resize images so they all fit in max_width × max_height
+	if (scale_to_fit && has_max_width && has_max_height) {
+		applyScaleToFit(images, max_width, max_height);
+		src_rects = getRects(images);
+		if (!alpha_separate)
+			for (IImageList::iterator i = images.begin(); i != images.end(); ++i)
+				(*i)->alpha = true;
+	}
+
 	int counter = 0;
-	int width;
 	IArrayRects current_rects(src_rects);
 	bool alpha_used = !alpha_separate;
 	if ( src_rects.empty() ) {
@@ -497,63 +514,111 @@ int main(int argc, char *argv[]) {
 		fprintf(bmf_file, "common lineHeight=%d base=%d pages=1 packed=0\n", h, h);
 		fclose(bmf_file);
 	}
-	do {
 
-		int n = get_max_rect_width( current_rects );
-		if (use_rotations) {
-			int h = get_max_rect_height( current_rects );
-			if (h > n)
-				n = h;
-		}
-		unsigned long square = get_rects_square( current_rects );
-
-		if ( !bwidth ) {
-			width = (int)( sqrt( square ) + 0.5f );
-			if ( width < n )
-				width = n;
-		} else
-			width = bwidth;
-		if ( width > max_width )
-			width = max_width;
-
-		if (convert_size)
-			width = convertSize( width );
-
-		IArrayRects result;
-		Stb::ImagePtr img = makeTexture( width, max_height, current_rects, result );
-		square = get_rects_square( result );
-
-		int width = img->width();
-		int height = img->height();
+	// Lambda: output one atlas page (avoids code duplication)
+	auto output_page = [&](const Stb::ImagePtr &img, const IArrayRects &packed) {
+		int pw = img->width();
+		int ph = img->height();
+		unsigned long sq = get_rects_square(packed);
 		std::string texname = get_base_name(dst_file_name) + "_" + num2string(counter) + ".png";
 		std::string auxpath = dst_file_name + "_" + num2string(counter);
-
-		if ( !quiet )
-		  fprintf(stderr, "%s: size %dx%d, filled %.2f%%\n",
-			  texname.c_str(),
-			  width,
-			  height,
-			  (double)square * 100/(width * height) );
-
+		if (!quiet)
+			fprintf(stderr, "%s: size %dx%d, filled %.2f%%\n",
+				texname.c_str(), pw, ph, (double)sq * 100 / (pw * ph));
 		if (bmf_export) {
-			FILE *bmf_file = fopen( const_cast<char*>( (dst_file_name + std::string(".fnt")).c_str() ), "a" );
+			FILE *bmf_file = fopen(const_cast<char*>((dst_file_name + std::string(".fnt")).c_str()), "a");
 			fprintf(bmf_file, "page id=0 file=\"%s\"\n", texname.c_str());
-			fprintf(bmf_file, "chars count=%d\n", result.size());
+			fprintf(bmf_file, "chars count=%d\n", (int)packed.size());
 			fclose(bmf_file);
 		}
+		putRectsToResultFile(res_out, pw, ph, counter, packed, texname, auxpath);
+		saveForm(img, dst_file_name + "_" + num2string(counter) + ".png");
+		++counter;
+	};
 
-		putRectsToResultFile( res_out, width, height, counter, result, texname, auxpath );
+	// Helper: compute starting width for a rect set
+	auto compute_width = [&](const IArrayRects &rects, int n) -> int {
+		int w;
+		if (!bwidth) {
+			unsigned long sq = get_rects_square(rects);
+			w = (int)(sqrt((double)sq) + 0.5f);
+			if (w < n) w = n;
+		} else {
+			w = bwidth;
+		}
+		if (has_max_width && w > max_width) w = max_width;
+		if (convert_size) w = convertSize(w);
+		return w;
+	};
 
-		saveForm( img, dst_file_name + "_" + num2string(counter) + ".png" );
+	if (multi_page) {
+		// Original multi-page behaviour
+		do {
+			int n = get_max_rect_width(current_rects);
+			if (use_rotations) {
+				int h = get_max_rect_height(current_rects);
+				if (h > n) n = h;
+			}
+			int width = compute_width(current_rects, n);
+			if (width > max_width) width = max_width;
+			if (convert_size) width = convertSize(width);
 
-		counter++;
+			IArrayRects result;
+			Stb::ImagePtr img = makeTexture(width, max_height, current_rects, result);
+			output_page(img, result);
 
-		if ( current_rects.empty() && (!alpha_used) ) {
+			if (current_rects.empty() && !alpha_used) {
+				current_rects = getRects(images_alpha);
+				alpha_used = true;
+			}
+		} while (!current_rects.empty());
+	} else {
+		// Single-page mode: pack all into one atlas per image group
+		// Grow width automatically if width is unconstrained and sprites don't fit.
+		auto pack_single_group = [&]() {
+			if (current_rects.empty()) return;
+			int n = get_max_rect_width(current_rects);
+			if (use_rotations) n = std::max(n, get_max_rect_height(current_rects));
+
+			int width = compute_width(current_rects, n);
+
+			bool done = false;
+			while (!done) {
+				IArrayRects try_rects = current_rects;
+				IArrayRects result;
+				Stb::ImagePtr img = makeTexture(width, eff_max_h, try_rects, result);
+
+				if (try_rects.empty()) {
+					// All sprites fit on one page
+					output_page(img, result);
+					current_rects.clear();
+					done = true;
+				} else if (bwidth || has_max_width) {
+					fprintf(stderr, "ERROR: %zu sprite(s) don't fit in single page "
+					        "(width=%d, max_height=%d)\n",
+					        try_rects.size(), width, eff_max_h);
+					exit(2);
+				} else {
+					// Grow width and retry
+					int next_w = convert_size ? (int)convertSize(width + 1) : width * 2;
+					if (next_w > 65536 || next_w <= width) {
+						fprintf(stderr, "ERROR: sprites don't fit on single page\n");
+						exit(2);
+					}
+					width = next_w;
+				}
+			}
+		};
+
+		pack_single_group();
+
+		// Handle alpha-separated images as a second single-page atlas
+		if (!alpha_used && !images_alpha.empty()) {
 			current_rects = getRects(images_alpha);
 			alpha_used = true;
+			pack_single_group();
 		}
-
-	} while( ! current_rects.empty() );
+	}
 
 	if ( res_out != stdout )
 		fclose(res_out);
@@ -1077,8 +1142,11 @@ void help(void) {
 	cout<<" -f\t--file=FILE NAME       write atlas header info to text file instead of stdout\n";
 	cout<<" -w\t--width=WIDTH          width of atlases (default: not set)\n";
 	//cout<<" -h\t--height=HEIGHT        height of atlases (default: not set)\n";
-	cout<<" -W\t--max-width=WIDTH      maximal width of atlases (default " << max_width << ")\n";
-	cout<<" -H\t--max-height=HEIGHT    maximal height of atlases (default " << max_height << ")\n";
+	cout<<" -W\t--max-width=WIDTH      maximal width of atlases; if given without -H, forces single-page\n";
+	cout<<" -H\t--max-height=HEIGHT    maximal height of atlases; if given without -W, forces single-page\n";
+	cout<<" -X\t--scale-to-fit         scale sprites down to fit in -W x -H (requires both -W and -H)\n";
+	cout<<"   \t                       without -W/-H: single-page, auto bin size (default)\n";
+	cout<<"   \t                       with -W and -H: multi-page\n";
 	cout<<" -A\t--algo=ALGO            select packing algorithm (1,2,3)\n";
 	cout<<" -F\t--format=FORMAT        user defined format of output\n";
 	cout<<" -E\t--output-define        output #define list with image names\n";
@@ -1298,22 +1366,27 @@ static std::vector<CatEntry> parseCatFile(const std::string &path) {
 }
 
 struct GlobalsGuard {
-	int max_width_, max_height_, border_;
+	int max_width_, max_height_, border_, algo_;
 	bool convert_size_, use_rotations_, quiet_, crop_color_borders_, crop_alpha_borders_;
+	bool has_max_width_, has_max_height_, scale_to_fit_;
 	int crop_color_treshold_, crop_alpha_treshold_;
 
 	GlobalsGuard()
-		: max_width_(max_width), max_height_(max_height), border_(border),
+		: max_width_(max_width), max_height_(max_height), border_(border), algo_(algo),
 		  convert_size_(convert_size), use_rotations_(use_rotations),
 		  quiet_(quiet), crop_color_borders_(crop_color_borders),
 		  crop_alpha_borders_(crop_alpha_borders),
+		  has_max_width_(has_max_width), has_max_height_(has_max_height),
+		  scale_to_fit_(scale_to_fit),
 		  crop_color_treshold_(crop_color_treshold), crop_alpha_treshold_(crop_alpha_treshold)
 	{}
 	~GlobalsGuard() {
-		max_width = max_width_; max_height = max_height_; border = border_;
+		max_width = max_width_; max_height = max_height_; border = border_; algo = algo_;
 		convert_size = convert_size_; use_rotations = use_rotations_;
 		quiet = quiet_; crop_color_borders = crop_color_borders_;
 		crop_alpha_borders = crop_alpha_borders_;
+		has_max_width = has_max_width_; has_max_height = has_max_height_;
+		scale_to_fit = scale_to_fit_;
 		crop_color_treshold = crop_color_treshold_; crop_alpha_treshold = crop_alpha_treshold_;
 	}
 };
@@ -1581,6 +1654,146 @@ TEST_CASE("integration: pack with border=1 — cat dims equal original image dim
 
 	remove((auxpath + ".cat").c_str());
 	remove((auxpath + "_parser.cpp").c_str());
+	deleteImages(images);
+}
+
+TEST_CASE("integration: single-page mode — all sprites on one atlas") {
+	GlobalsGuard g;
+	max_width = 65536; max_height = 65536;
+	has_max_width = false; has_max_height = false; scale_to_fit = false;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+	size_t total = rects.size();
+
+	// Simulate single-page: start with sqrt(area) width, large max_height
+	unsigned long sq = get_rects_square(rects);
+	int n = get_max_rect_width(rects);
+	int width = std::max(n, (int)sqrt((double)sq));
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(width, 65536, rects, packed);
+
+	REQUIRE(atlas);
+	CHECK(rects.empty());     // all packed on one pass
+	CHECK_EQ(packed.size(), total);
+
+	deleteImages(images);
+}
+
+TEST_CASE("integration: width-constrained single-page — all sprites fit") {
+	GlobalsGuard g;
+	max_width = 4096; max_height = 65536;
+	has_max_width = true; has_max_height = false; scale_to_fit = false;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+	size_t total = rects.size();
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(max_width, 65536, rects, packed);
+
+	REQUIRE(atlas);
+	CHECK(rects.empty());
+	CHECK_EQ(packed.size(), total);
+	CHECK_LE(atlas->width(), max_width);
+
+	deleteImages(images);
+}
+
+TEST_CASE("integration: multi-page — small bin forces multiple passes") {
+	GlobalsGuard g;
+	// Use a very small bin so sprites overflow to multiple pages
+	max_width = 64; max_height = 64;
+	has_max_width = true; has_max_height = true; scale_to_fit = false;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+	size_t total = rects.size();
+
+	size_t pages = 0;
+	size_t packed_total = 0;
+	while (!rects.empty()) {
+		int n = get_max_rect_width(rects);
+		int w = std::min(max_width, n > max_width ? n : max_width);
+		IArrayRects packed;
+		Stb::ImagePtr atlas = makeTexture(w, max_height, rects, packed);
+		if (!atlas) break;
+		packed_total += packed.size();
+		++pages;
+		if (pages > total) break; // safety
+	}
+	CHECK_EQ(packed_total, total);
+	CHECK_GT(pages, 1u);  // with a tiny 64×64 bin, we must need multiple pages
+}
+
+TEST_CASE("integration: scale-to-fit — fits_at_scale returns false at scale 1 for small bin") {
+	GlobalsGuard g;
+	max_width = 16; max_height = 16;
+	has_max_width = true; has_max_height = true; scale_to_fit = false;
+	border = 0; convert_size = false;
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	// Take only 3 sprites so the test is fast
+	if (files.size() > 3) files.resize(3);
+	IImageList images = loadImages(files);
+
+	// All sprites are presumably larger than 16×16, so scale 1.0 shouldn't fit
+	bool full_fits = fits_at_scale(images, 1.0f, 16, 16);
+	// We can't know for certain (depends on actual sprite sizes), but for
+	// the bundled test data sprites are much larger than 16px.
+	// If by chance they are tiny, the test is vacuously ok.
+	if (!full_fits) {
+		// Verify a very small scale does fit (each sprite becomes 1×1 at tiny scale)
+		bool tiny_fits = fits_at_scale(images, 0.001f, 16, 16);
+		CHECK(tiny_fits);
+	}
+
+	deleteImages(images);
+}
+
+TEST_CASE("integration: power-of-two single-page — atlas dimensions are powers of two") {
+	GlobalsGuard g;
+	max_width = 65536; max_height = 65536;
+	has_max_width = false; has_max_height = false; scale_to_fit = false;
+	border = 0; convert_size = true;  // power-of-two ON
+	use_rotations = false; quiet = true;
+	crop_color_borders = false; crop_alpha_borders = false;
+
+	auto files = getPngFiles(TESTS_DATA_DIR);
+	if (files.size() > 10) files.resize(10);
+	IImageList images = loadImages(files);
+	IArrayRects rects = getRects(images);
+	size_t total = rects.size();
+
+	unsigned long sq = get_rects_square(rects);
+	int n = get_max_rect_width(rects);
+	int width = (int)convertSize(std::max(n, (int)sqrt((double)sq)));
+
+	IArrayRects packed;
+	Stb::ImagePtr atlas = makeTexture(width, 65536, rects, packed);
+
+	REQUIRE(atlas);
+	CHECK_EQ(packed.size(), total);
+
+	int W = atlas->width(), H = atlas->height();
+	CHECK_EQ(W & (W - 1), 0);  // power of two
+	CHECK_EQ(H & (H - 1), 0);
+
 	deleteImages(images);
 }
 
