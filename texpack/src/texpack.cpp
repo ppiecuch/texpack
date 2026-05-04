@@ -560,8 +560,6 @@ int main(int argc, char *argv[]) {
 				if (h > n) n = h;
 			}
 			int width = compute_width(current_rects, n);
-			if (width > max_width) width = max_width;
-			if (convert_size) width = convertSize(width);
 
 			IArrayRects result;
 			Stb::ImagePtr img = makeTexture(width, max_height, current_rects, result);

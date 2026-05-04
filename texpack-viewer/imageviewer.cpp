@@ -22,6 +22,27 @@
 #include <cstdio>
 #include <cstring>
 
+static QString imageFormatStr(const QImage &img)
+{
+    QString fmt;
+    switch (img.format()) {
+    case QImage::Format_ARGB32:
+    case QImage::Format_ARGB32_Premultiplied:
+    case QImage::Format_RGBA8888:
+    case QImage::Format_RGBA8888_Premultiplied:
+        fmt = "RGBA"; break;
+    case QImage::Format_RGB32:
+    case QImage::Format_RGB888:
+        fmt = "RGB"; break;
+    case QImage::Format_Grayscale8:
+    case QImage::Format_Grayscale16:
+        fmt = "Grayscale"; break;
+    default:
+        fmt = QString("fmt%1").arg((int)img.format()); break;
+    }
+    return QString("%1 %2bpp").arg(fmt).arg(img.depth());
+}
+
 static inline unsigned char clamp(int x)
 {
     if (x <= 0) return 0;
@@ -56,19 +77,6 @@ QImage qimageFromRawImage(const QImage &image, float lowerValue, float upperValu
     return img;
 }
 
-void ImageViewer::applyCheckerboard(QWidget *w)
-{
-    QPixmap px(32, 32);
-    QPainter p(&px);
-    p.fillRect(0, 0, 32, 32, Qt::white);
-    p.fillRect(0, 0, 16, 16, QColor(193, 193, 193));
-    p.fillRect(16, 16, 16, 16, QColor(193, 193, 193));
-    p.end();
-    QPalette pal = w->palette();
-    pal.setBrush(QPalette::Window, QBrush(px));
-    pal.setBrush(QPalette::Base, QBrush(px));
-    w->setPalette(pal);
-}
 
 ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     : QDialog(parent),
@@ -87,9 +95,6 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     connect(opaqueCheckBox,SIGNAL(stateChanged(int)),   SLOT(slotUpdate()));
     connect(alphaCheckBox, SIGNAL(stateChanged(int)),   SLOT(slotUpdate()));
 
-    applyCheckerboard(scrollAreaWidgetContents);
-    applyCheckerboard(spriteScrollContents);
-
     m_pixelWidget = new PixelWidget(scrollAreaWidgetContents);
     verticalLayout_2->addWidget(m_pixelWidget);
 
@@ -98,7 +103,6 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     spriteLayout->addWidget(m_spriteWidget);
     spritePanel->hide();
 
-    applyCheckerboard(iconsScrollContents);
     m_iconsView = new IconsView(iconsScrollContents);
     iconsLayout->addWidget(m_iconsView);
 
@@ -159,6 +163,18 @@ ImageViewer::~ImageViewer() {}
 void ImageViewer::setImage(const QImage &image)
 {
     m_image = image;
+    if (!m_image.isNull()) {
+        qint64 bytes = (qint64)m_image.width() * m_image.height() * (m_image.depth() / 8);
+        QString sizeStr = bytes >= 1024*1024
+            ? QString("%1 MB").arg(bytes / (1024.0 * 1024.0), 0, 'f', 1)
+            : QString("%1 KB").arg(bytes / 1024.0, 0, 'f', 1);
+        atlasInfoLabel->setText(QString("%1 × %2  |  %3  |  %4")
+            .arg(m_image.width()).arg(m_image.height())
+            .arg(imageFormatStr(m_image))
+            .arg(sizeStr));
+    } else {
+        atlasInfoLabel->clear();
+    }
     slotUpdate();
 }
 
@@ -184,7 +200,6 @@ void ImageViewer::loadCat(const QString &catPath)
     setWindowTitle(QString("Texture Atlas Viewer  (v%1, build %2)  —  %3")
                    .arg(APP_VERSION).arg(APP_BUILD)
                    .arg(QFileInfo(catPath).fileName()));
-    filePathLabel->setText(catPath);
     m_catEntries.clear();
 
     FILE *f = fopen(catPath.toLocal8Bit().constData(), "r");
@@ -217,6 +232,16 @@ void ImageViewer::loadCat(const QString &catPath)
     fclose(f);
 
     populateCatTable();
+
+    QFileInfo catFi(catPath);
+    qint64 catBytes = catFi.size();
+    QString catSizeStr = catBytes >= 1024
+        ? QString("%1 KB").arg(catBytes / 1024.0, 0, 'f', 1)
+        : QString("%1 B").arg(catBytes);
+    filePathLabel->setText(QString("%1  |  %2 entries  |  %3")
+        .arg(catPath)
+        .arg(m_catEntries.size())
+        .arg(catSizeStr));
 
     // If we don't have an image yet, try to find the atlas alongside the .cat
     if (m_image.isNull()) {
@@ -269,7 +294,7 @@ void ImageViewer::populateIconsView()
             crop = crop.transformed(t);
         }
         sprites.append(crop);
-        names.append(QString::fromLocal8Bit(e.holder));
+        names.append(QString::fromLocal8Bit(e.texname));
     }
     m_iconsView->setSprites(sprites, names);
 }
@@ -297,7 +322,7 @@ void ImageViewer::onSpriteSelected(int row, int /*col*/, int /*prevRow*/, int /*
     scrollArea->ensureVisible(atlasRect.center().x(), atlasRect.center().y(), 100, 100);
 
     // Crop sprite and show in sprite widget
-    spriteNameLabel->setText(QString::fromLocal8Bit(e.holder));
+    spriteNameLabel->setText(QString::fromLocal8Bit(e.texname));
     if (!m_image.isNull() && atlasRect.isValid()) {
         QImage crop = m_image.copy(atlasRect);
         if (e.rotated)

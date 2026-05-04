@@ -51,7 +51,6 @@ private slots:
     void reloadCurrent();
 
 private:
-    void applyCheckerboard(QWidget *w);
     void populateCatTable();
     void populateIconsView();
     void buildMenuBar();

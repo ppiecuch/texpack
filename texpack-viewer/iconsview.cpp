@@ -4,6 +4,19 @@
 #include <QMouseEvent>
 #include <QFontMetrics>
 
+static QBrush checkerBrush()
+{
+    static QPixmap px;
+    if (px.isNull()) {
+        px = QPixmap(16, 16);
+        QPainter p(&px);
+        p.fillRect(0, 0, 16, 16, Qt::white);
+        p.fillRect(0, 0,  8,  8, QColor(193, 193, 193));
+        p.fillRect(8, 8,  8,  8, QColor(193, 193, 193));
+    }
+    return QBrush(px);
+}
+
 IconsView::IconsView(QWidget *parent)
     : QWidget(parent)
 {
@@ -33,7 +46,7 @@ void IconsView::setSprites(const QList<QImage> &sprites, const QStringList &name
         if (!img.isNull()) {
             QImage thumb = (img.width() <= kThumbH && img.height() <= kThumbH)
                 ? img
-                : img.scaled(kThumbH, kThumbH, Qt::KeepAspectRatio, Qt::FastTransformation);
+                : img.scaled(kThumbH, kThumbH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             px = QPixmap::fromImage(thumb);
         }
         m_thumbs.append(px);
@@ -85,6 +98,7 @@ void IconsView::paintEvent(QPaintEvent *)
         }
 
         if (!px.isNull()) {
+            p.fillRect(x, ty, px.width(), px.height(), checkerBrush());
             p.drawPixmap(x, ty, px);
         } else {
             p.setPen(Qt::gray);

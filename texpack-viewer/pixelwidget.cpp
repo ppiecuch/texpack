@@ -62,6 +62,19 @@ void PixelWidget::timerEvent(QTimerEvent *event)
     }
 }
 
+static QBrush checkerBrush()
+{
+    static QPixmap px;
+    if (px.isNull()) {
+        px = QPixmap(16, 16);
+        QPainter p(&px);
+        p.fillRect(0, 0, 16, 16, Qt::white);
+        p.fillRect(0, 0,  8,  8, QColor(193, 193, 193));
+        p.fillRect(8, 8,  8,  8, QColor(193, 193, 193));
+    }
+    return QBrush(px);
+}
+
 void render_string(QPainter *p, int w, int h, const QString &text, int flags)
 {
     p->setBrush(QColor(255, 255, 255, 191));
@@ -85,6 +98,12 @@ void PixelWidget::paintEvent(QPaintEvent *)
 
     int w = width();
     int h = height();
+
+    if (!m_surface.isNull()) {
+        int imgW = (int)(m_surface.width()  * zoomValue());
+        int imgH = (int)(m_surface.height() * zoomValue());
+        p.fillRect(0, 0, imgW, imgH, checkerBrush());
+    }
 
     p.save();
     p.scale(zoomValue(), zoomValue());
