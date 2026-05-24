@@ -80,7 +80,7 @@ void IMatrix::fill(int x, int y, int w, int h, bool data ) {
 		b = a;
 		if ( a >= m_data->end() )
 			throw 0;
-		for( int j = 0; j < w; j++, b++ )
+		for( int j = 0; j < w && b < m_data->end(); j++, b++ )
 			*b = (IArrayChars::value_type)data;
 	}
 }
@@ -220,6 +220,7 @@ int IMatrix::find_top_for_width( int min_width ) const {
 }
 //-----------------------------------------------------------------------------
 int get_min_rect_width( const IArrayRects & rects ) {
+	if ( rects.empty() ) return 0;
 	unsigned w = (unsigned)-1;
 	for( IArrayRects::const_iterator i = rects.begin(); i != rects.end(); i++ )
 		if ( (unsigned)i->w < w )
@@ -237,6 +238,7 @@ int get_max_rect_width( const IArrayRects & rects ) {
 }
 //-----------------------------------------------------------------------------
 int get_min_rect_height( const IArrayRects & rects ) {
+	if ( rects.empty() ) return 0;
 	unsigned h = (unsigned)-1;
 	for( IArrayRects::const_iterator i = rects.begin(); i != rects.end(); i++ )
 		if ( (unsigned)i->h < h )
@@ -324,6 +326,7 @@ unsigned long get_rects_square( const IArrayRects & rects ) {
 //-----------------------------------------------------------------------------
 void sortRectsByHeight( IArrayRects & rects, bool rotate )
 {
+	if ( rects.size() < 2 ) return;
 	for( IArrayRects::iterator i = rects.begin(); i != --rects.end(); i++ ) {
 		for( IArrayRects::iterator j = i; ++j != rects.end(); ) {
 			if ( (j->h < j->w) && rotate)
@@ -535,7 +538,8 @@ IRect _rect2D(IRect* const * v, int n, int max_s, std::vector<IRect*>& succ, std
 	}
 
 	IRect min_bin = IRect(max_s, max_s);
-	int min_func = -1, best_func = 0, best_area = 0, _area = 0, step, fit, i;
+	int min_func = -1, best_func = 0, step, fit, i;
+	long best_area = 0, _area = 0;
 
 	bool fail = false;
 
@@ -666,7 +670,7 @@ IArrayRects packRectsBP1( IRect & dest_rect, IArrayRects & source_rects, int max
     std::vector<IRect*> succ, unsucc;
     IRect bounds = _rect2D(&ptrs[0], (int)ptrs.size(), max_s, succ, unsucc);
 
-    dest_rect.h = bounds.y; // _rect2D returns (clip_x, clip_y) packed into x,y
+    dest_rect.h = bounds.h; // _rect2D returns IRect(clip_x, clip_y): clip_y is stored in .h
 
     IArrayRects ready;
     for (size_t i = 0; i < succ.size(); ++i)
@@ -1438,7 +1442,7 @@ TEST_CASE("IRect: rotate swaps w/h and toggles rotated") {
 
 TEST_CASE("IRect: rotate preserves area") {
 	IRect r(0, 0, 13, 7);
-	int before = r.area();
+	long before = r.area();
 	r.rotate();
 	CHECK_EQ(r.area(), before);
 }
@@ -1529,6 +1533,49 @@ TEST_CASE("sortRectsByHeight: orders tallest first") {
 	}
 }
 
+TEST_CASE("IRect: area does not overflow for large dimensions") {
+	IRect r(0, 0, 65536, 65536);
+	CHECK_GT(r.area(), 0L);
+	CHECK_EQ(r.area(), (long)65536 * 65536);
+}
+
+TEST_CASE("packRectsBP1: returns correct non-zero height") {
+	IArrayRects src;
+	src.push_back(IRect(0, 0, 64, 48));
+	src.push_back(IRect(0, 0, 32, 32));
+	src.push_back(IRect(0, 0, 16, 16));
+	IRect dest(0, 0, 256, 1);
+	IArrayRects result = packRectsBP1(dest, src, 256, false);
+	CHECK_EQ((int)result.size(), 3);
+	CHECK_GT(dest.h, 0);  // must not be zero (was always 0 before fix)
+	CHECK_LE(dest.h, 256);
+	// remaining should be empty (all packed)
+	CHECK_EQ((int)src.size(), 0);
+}
+
+TEST_CASE("packRectsBP1: large mix of sprites packs without crash") {
+	IArrayRects src;
+	// Simulate a mix like the real test data: one large + many medium/small
+	src.push_back(IRect(0, 0, 512, 256));  // large (like bmfont.png)
+	for (int i = 0; i < 20; ++i)
+		src.push_back(IRect(0, 0, 120, 120));
+	for (int i = 0; i < 10; ++i)
+		src.push_back(IRect(0, 0, 96, 96));
+	IRect dest(0, 0, 2048, 1);
+	IArrayRects result = packRectsBP1(dest, src, 65536, false);
+	// All should be packed (no leftovers)
+	CHECK_EQ((int)src.size(), 0);
+	CHECK_GT((int)result.size(), 0);
+	CHECK_GT(dest.h, 0);
+	// Every packed rect must be within atlas bounds
+	for (IArrayRects::const_iterator i = result.begin(); i != result.end(); ++i) {
+		CHECK_GE(i->x, 0);
+		CHECK_GE(i->y, 0);
+		CHECK_LE(i->x + i->w, dest.w);
+		CHECK_LE(i->y + i->h, dest.h);
+	}
+}
+
 TEST_CASE("packRectangles: basic packing fits all rects") {
 	IArrayRects src;
 	src.push_back(IRect(0, 0, 32, 32));
@@ -1545,5 +1592,230 @@ TEST_CASE("packRectangles: basic packing fits all rects") {
 		CHECK_GT(i->w, 0);
 		CHECK_GT(i->h, 0);
 	}
+}
+
+// Helper: verify no two rects overlap in a packed result
+static bool no_overlap(const IArrayRects &rects) {
+	for (IArrayRects::const_iterator a = rects.begin(); a != rects.end(); ++a) {
+		IArrayRects::const_iterator b = a; ++b;
+		for (; b != rects.end(); ++b) {
+			if (a->x + a->w > b->x && b->x + b->w > a->x &&
+			    a->y + a->h > b->y && b->y + b->h > a->y)
+				return false;
+		}
+	}
+	return true;
+}
+
+TEST_CASE("packRectsBP1: packed rects do not overlap") {
+	IArrayRects src;
+	src.push_back(IRect(0, 0, 100, 80));
+	src.push_back(IRect(0, 0, 60, 60));
+	src.push_back(IRect(0, 0, 40, 40));
+	src.push_back(IRect(0, 0, 20, 20));
+	IRect dest(0, 0, 256, 1);
+	IArrayRects result = packRectsBP1(dest, src, 256, false);
+	CHECK_EQ((int)result.size(), 4);
+	CHECK(no_overlap(result));
+}
+
+TEST_CASE("packRectsGuillotine: packed rects do not overlap") {
+	IArrayRects src;
+	src.push_back(IRect(0, 0, 100, 80));
+	src.push_back(IRect(0, 0, 60, 60));
+	src.push_back(IRect(0, 0, 40, 40));
+	IRect dest(0, 0, 256, 1);
+	IArrayRects result = packRectsGuillotine(dest, src, 256, false);
+	CHECK_EQ((int)result.size(), 3);
+	CHECK(no_overlap(result));
+}
+
+TEST_CASE("packMaxRectsBin: packed rects do not overlap") {
+	IArrayRects src;
+	src.push_back(IRect(0, 0, 100, 80));
+	src.push_back(IRect(0, 0, 60, 60));
+	src.push_back(IRect(0, 0, 40, 40));
+	IRect dest(0, 0, 256, 1);
+	IArrayRects result = packMaxRectsBin(dest, src, 256, false);
+	CHECK_EQ((int)result.size(), 3);
+	CHECK(no_overlap(result));
+}
+
+TEST_CASE("all algos: empty input returns empty output") {
+	IArrayRects empty;
+	IRect dest(0, 0, 512, 512);
+	CHECK(packRectangles(dest, empty, 512, false).empty());
+	CHECK(packRectsBP1(dest, empty, 512, false).empty());
+	CHECK(packRectsGuillotine(dest, empty, 512, false).empty());
+	CHECK(packMaxRectsBin(dest, empty, 512, false).empty());
+}
+
+TEST_CASE("all algos: single rect packs to origin with correct size") {
+	for (int a = 0; a < 4; ++a) {
+		IArrayRects src;
+		src.push_back(IRect(0, 0, 48, 32));
+		IRect dest(0, 0, 256, 1);
+		IArrayRects result;
+		if      (a == 0) result = packRectangles(dest, src, 256, false);
+		else if (a == 1) result = packRectsBP1(dest, src, 256, false);
+		else if (a == 2) result = packRectsGuillotine(dest, src, 256, false);
+		else             result = packMaxRectsBin(dest, src, 256, false);
+		REQUIRE_EQ((int)result.size(), 1);
+		CHECK_EQ(result.front().w, 48);
+		CHECK_EQ(result.front().h, 32);
+		CHECK_GE(result.front().x, 0);
+		CHECK_GE(result.front().y, 0);
+		CHECK_GT(dest.h, 0);
+	}
+}
+
+TEST_CASE("packRectsBP1: height-constrained bin rejects oversized rect") {
+	// A rect taller than max_height cannot fit; it should end up in leftovers.
+	IArrayRects src;
+	src.push_back(IRect(0, 0, 32, 600));  // 600 > max_height=512
+	src.push_back(IRect(0, 0, 32, 32));
+	IRect dest(0, 0, 512, 1);
+	IArrayRects result = packRectsBP1(dest, src, 512, false);
+	// The oversized rect should be left unpacked, only the small one fits
+	CHECK_EQ((int)result.size(), 1);
+	CHECK_EQ(result.front().w, 32);
+	CHECK_EQ(result.front().h, 32);
+}
+
+// ---- Edge-case / robustness tests ------------------------------------------------
+
+TEST_CASE("get_min_rect_width/height: empty list returns 0") {
+	IArrayRects empty;
+	CHECK_EQ(get_min_rect_width(empty), 0);
+	CHECK_EQ(get_min_rect_height(empty), 0);
+}
+
+TEST_CASE("sortRectsByHeight: empty list does not crash") {
+	IArrayRects empty;
+	sortRectsByHeight(empty, false);
+	CHECK(empty.empty());
+}
+
+TEST_CASE("sortRectsByHeight: single element does not crash") {
+	IArrayRects one;
+	one.push_back(IRect(0, 0, 64, 32));
+	sortRectsByHeight(one, false);
+	REQUIRE_EQ((int)one.size(), 1);
+	CHECK_EQ(one.front().w, 64);
+	CHECK_EQ(one.front().h, 32);
+}
+
+TEST_CASE("packRectangles: last-rect erase empties source without UINT_MAX fill_small_rects crash") {
+	// Exercises the path where source_rects becomes empty on the last loop iteration,
+	// and get_min_rect_width(empty) must return 0 (not UINT_MAX as int).
+	IArrayRects src;
+	src.push_back(IRect(0, 0, 32, 32));
+	IRect dest(0, 0, 256, 1);
+	IArrayRects result = packRectangles(dest, src, 256, false);
+	REQUIRE_EQ((int)result.size(), 1);
+	CHECK_EQ(result.front().w, 32);
+	CHECK_EQ(result.front().h, 32);
+}
+
+// ---- Fuzz / property-based tests ------------------------------------------------
+
+// Minimal seeded PRNG (xorshift32) — no stdlib dependency.
+static unsigned xorshift32(unsigned &state) {
+	state ^= state << 13;
+	state ^= state >> 17;
+	state ^= state << 5;
+	return state;
+}
+
+static bool rects_within_bounds(const IArrayRects &result, int W, int H) {
+	for (const IRect &r : result) {
+		if (r.x < 0 || r.y < 0) return false;
+		if (r.x + r.w > W)      return false;
+		if (r.y + r.h > H)      return false;
+	}
+	return true;
+}
+
+TEST_CASE("fuzz: all algos pack random rects with no overlap and within bounds") {
+	const int ATLAS = 512;
+	const int TRIALS = 8;
+	unsigned seed = 0xDEADBEEFu;
+
+	for (int trial = 0; trial < TRIALS; ++trial) {
+		// Build 5–20 rects with random sizes 4–128
+		int n = 5 + (int)(xorshift32(seed) % 16);
+		IArrayRects src;
+		for (int k = 0; k < n; ++k) {
+			int w = 4 + (int)(xorshift32(seed) % 124);
+			int h = 4 + (int)(xorshift32(seed) % 124);
+			src.push_back(IRect(0, 0, w, h));
+		}
+
+		// algo 0: matrix (packRectangles)
+		{
+			IArrayRects s = src;
+			IRect dest(0, 0, ATLAS, 1);
+			IArrayRects r = packRectangles(dest, s, ATLAS, false);
+			CHECK(no_overlap(r));
+			CHECK(rects_within_bounds(r, ATLAS, dest.h));
+		}
+		// algo 1: BP
+		{
+			IArrayRects s = src;
+			IRect dest(0, 0, ATLAS, 1);
+			IArrayRects r = packRectsBP1(dest, s, ATLAS, false);
+			CHECK(no_overlap(r));
+			CHECK(rects_within_bounds(r, ATLAS, dest.h));
+		}
+		// algo 2: Guillotine
+		{
+			IArrayRects s = src;
+			IRect dest(0, 0, ATLAS, 1);
+			IArrayRects r = packRectsGuillotine(dest, s, ATLAS, false);
+			CHECK(no_overlap(r));
+			CHECK(rects_within_bounds(r, ATLAS, dest.h));
+		}
+		// algo 3: MaxRects
+		{
+			IArrayRects s = src;
+			IRect dest(0, 0, ATLAS, 1);
+			IArrayRects r = packMaxRectsBin(dest, s, ATLAS, false);
+			CHECK(no_overlap(r));
+			CHECK(rects_within_bounds(r, ATLAS, dest.h));
+		}
+	}
+}
+
+TEST_CASE("fuzz: stress with many small rects (BP recursion depth)") {
+	// 200 tiny rects — stress-tests BSP tree depth
+	IArrayRects src;
+	unsigned seed = 0xCAFEBABEu;
+	for (int i = 0; i < 200; ++i) {
+		int w = 4 + (int)(xorshift32(seed) % 28);
+		int h = 4 + (int)(xorshift32(seed) % 28);
+		src.push_back(IRect(0, 0, w, h));
+	}
+	IRect dest(0, 0, 2048, 1);
+	IArrayRects result = packRectsBP1(dest, src, 2048, false);
+	CHECK(no_overlap(result));
+	CHECK(rects_within_bounds(result, 2048, dest.h));
+	CHECK_GT((int)result.size(), 0);
+}
+
+TEST_CASE("fuzz: single oversized rect wider than atlas is skipped gracefully") {
+	// A rect wider than ATLAS should not crash any algorithm
+	const int ATLAS = 256;
+	IArrayRects src;
+	src.push_back(IRect(0, 0, ATLAS + 1, 32));  // too wide
+	src.push_back(IRect(0, 0, 32, 32));          // fits
+
+	// matrix
+	{ IArrayRects s = src; IRect d(0,0,ATLAS,1); packRectangles(d, s, ATLAS, false); }
+	// BP
+	{ IArrayRects s = src; IRect d(0,0,ATLAS,1); packRectsBP1(d, s, ATLAS, false); }
+	// Guillotine
+	{ IArrayRects s = src; IRect d(0,0,ATLAS,1); packRectsGuillotine(d, s, ATLAS, false); }
+	// MaxRects
+	{ IArrayRects s = src; IRect d(0,0,ATLAS,1); packMaxRectsBin(d, s, ATLAS, false); }
 }
 #endif // DOCTEST_CONFIG_DISABLE

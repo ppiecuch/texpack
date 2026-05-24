@@ -59,7 +59,7 @@ class IRect {
     if(h <= r.w && w <= r.h) return 2;
     return 0;
   }
-  int area() const { return w*h; }
+  long area() const { return (long)w * h; }
   int perimeter() const { return 2*w + 2*h; }
 
   int l() const { return x; }

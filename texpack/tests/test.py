@@ -183,9 +183,11 @@ def variant_multi_page():
 
 
 def variant_scale_to_fit():
-    """Both -W and -H with --scale-to-fit: sprites scaled down, single atlas."""
+    """Both -W and -H with --scale-to-fit: sprites scaled down, single atlas.
+    Uses auto-algo (-A0) so fits_at_scale and makeTexture use the same algorithm
+    selection, preventing scale/pack algorithm mismatch."""
     sprites = all_sprites()
-    return run("scale_to_fit", sprites, algo=None,
+    return run("scale_to_fit", sprites, algo=0,
                extra_args=["-W512", "-H512", "--scale-to-fit"],
                expected_atlas_count=1)
 

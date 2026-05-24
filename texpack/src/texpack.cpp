@@ -143,7 +143,9 @@ static bool vertex_trim = false;
 
 std::string version(void);
 //-----------------------------------------------------------------------------
-// Returns true if all rects (at given scale s) fit within max_w × max_h
+// Returns true if all rects (at given scale s) fit within max_w × max_h.
+// Uses the same algorithm selection as makeTexture so the binary search in
+// applyScaleToFit finds a scale that the actual packer can honour.
 static bool fits_at_scale(const IImageList &images, float s, int max_w, int max_h) {
 	IArrayRects vr;
 	for (IImageList::const_iterator it = images.begin(); it != images.end(); ++it) {
@@ -155,7 +157,14 @@ static bool fits_at_scale(const IImageList &images, float s, int max_w, int max_
 	}
 	int n = get_max_rect_width(vr);
 	if (use_rotations) n = std::max(n, get_max_rect_height(vr));
-	for (int a = 1; a <= 4; ++a) {
+
+	// When algo==0 (auto) try all algorithms — same as makeTexture's auto mode.
+	// When a specific algorithm is selected, only probe that one so the scale
+	// found here is achievable by the algorithm that will actually do the packing.
+	int a_lo = (algo == 0) ? 1 : algo;
+	int a_hi = (algo == 0) ? 4 : algo;
+
+	for (int a = a_lo; a <= a_hi; ++a) {
 		IArrayRects tmp = vr;
 		IRect dst(0, 0, max_w, n);
 		IArrayRects packed;
