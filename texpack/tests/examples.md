@@ -107,7 +107,13 @@ texpack -s sprites/ -o atlas -b 1
 Mirror the border (copies edge pixels outward instead of leaving transparent):
 
 ```sh
-texpack -s sprites/ -o atlas -b 2 --mirror-border
+texpack -s sprites/ -o atlas -b 2 --texture-border=mirror
+```
+
+Blur the border (smoother transitions, better for mipmapping):
+
+```sh
+texpack -s sprites/ -o atlas -b 2 --texture-border=blur
 ```
 
 ---
@@ -151,11 +157,37 @@ Use relative (UV) coordinates instead of pixel coordinates:
 texpack -s sprites/ -o atlas -r
 ```
 
-Custom format string (see `--help` for field list):
+JSON output:
+
+```sh
+texpack -s sprites/ -o atlas --output-format=json -f atlas.json
+```
+
+XML output:
+
+```sh
+texpack -s sprites/ -o atlas --output-format=xml -f atlas.xml
+```
+
+CSV output:
+
+```sh
+texpack -s sprites/ -o atlas --output-format=csv -f atlas.csv
+```
+
+Custom template (e.g. Lua table):
+
+```sh
+texpack -s sprites/ -o atlas -f atlas.lua \
+  --info-header='sprites = {\n' \
+  --info-body='  {name="%2$s", x=%11$u, y=%12$u, w=%7$u, h=%8$u},\n' \
+  --info-footer='}\n'
+```
+
+Legacy format string (see `--help` for field list):
 
 ```sh
 texpack -s sprites/ -o atlas -F '%2$s %11$u %12$u %7$u %8$u'
-# outputs: name left top width height
 ```
 
 Output `#define` constants for each sprite:
@@ -212,10 +244,49 @@ texpack -s sprites/ -o atlas -p
 
 ---
 
+## Texture generation tools
+
+### Generate Perlin noise
+
+```sh
+texpack --tool gen-perlin -W 512 -H 512 noise.png
+```
+
+High-frequency ridged noise:
+
+```sh
+texpack --tool gen-perlin -W 256 -H 256 -f 6 -o 8 -a -s 42 ridged.png
+```
+
+Value noise (smoother):
+
+```sh
+texpack --tool gen-perlin -W 256 -H 256 -m value smooth.png
+```
+
+### Generate Voronoi cells
+
+```sh
+texpack --tool gen-voronoi -W 512 -H 512 -n 64 cells.png
+```
+
+Voronoi edges (outer mode, inverted):
+
+```sh
+texpack --tool gen-voronoi -W 256 -H 256 -n 32 -m outer -i edges.png
+```
+
+Dense cells with minimum spacing:
+
+```sh
+texpack --tool gen-voronoi -W 512 -H 512 -n 200 -d 0.03 dense.png
+```
+
+---
+
 ## Full example
 
-Pack `sprites/` into a single 2048-wide atlas, trim alpha borders, add a 1-pixel
-mirrored border, enable rotations, write a relative-coords header to `out.txt`:
+Pack sprites with cropping, blurred border, rotations, and JSON output:
 
 ```sh
 texpack \
@@ -223,8 +294,16 @@ texpack \
   --output=atlas \
   -W 2048 \
   -c \
-  -b 1 --mirror-border \
+  -b 2 --texture-border=blur \
   -R \
-  -r \
-  -f out.txt
+  --output-format=json \
+  -f atlas.json
+```
+
+Generate procedural textures, then pack everything:
+
+```sh
+texpack --tool gen-perlin -W 256 -H 256 sprites/background.png
+texpack --tool gen-voronoi -W 128 -H 128 -n 16 sprites/pattern.png
+texpack -s sprites/ -o game_atlas --output-format=json -f game.json
 ```

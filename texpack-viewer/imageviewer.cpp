@@ -18,6 +18,9 @@
 #include <QVBoxLayout>
 #include <QFileDialog>
 #include <QSettings>
+#include <QTimer>
+#include <QWheelEvent>
+#include <QMessageBox>
 
 #include <cstdio>
 #include <cstring>
@@ -136,6 +139,8 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     catTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     catTable->horizontalHeader()->setStretchLastSection(true);
     catTable->verticalHeader()->hide();
+
+    scrollArea->viewport()->installEventFilter(this);
 
     connect(m_pixelWidget, SIGNAL(mousePosition(int,int)), this, SLOT(showPixel(int,int)));
     connect(m_pixelWidget, SIGNAL(gridGeometry(const QRect &)), this, SLOT(showGrid(const QRect &)));
@@ -344,10 +349,28 @@ void ImageViewer::zoomToSelection(const QRect &imageRect)
     int zh = imageRect.height() > 0 ? vh / imageRect.height() : 1;
     int z  = qMax(1, qMin(15, qMin(zw, zh)));
     m_pixelWidget->setZoom(z);
+    // Defer scroll until after the layout update triggered by setZoom completes.
     int cx = imageRect.center().x() * z - vw / 2;
     int cy = imageRect.center().y() * z - vh / 2;
-    scrollArea->horizontalScrollBar()->setValue(cx);
-    scrollArea->verticalScrollBar()->setValue(cy);
+    QTimer::singleShot(0, this, [this, cx, cy]() {
+        scrollArea->horizontalScrollBar()->setValue(cx);
+        scrollArea->verticalScrollBar()->setValue(cy);
+    });
+}
+
+bool ImageViewer::eventFilter(QObject *obj, QEvent *event)
+{
+    if (obj == scrollArea->viewport() && event->type() == QEvent::Wheel) {
+        QWheelEvent *we = static_cast<QWheelEvent *>(event);
+        if (we->modifiers() & Qt::ControlModifier) {
+            if (we->angleDelta().y() > 0)
+                m_pixelWidget->increaseZoom();
+            else
+                m_pixelWidget->decreaseZoom();
+            return true; // eat — don't scroll the area
+        }
+    }
+    return QDialog::eventFilter(obj, event);
 }
 
 void ImageViewer::buildMenuBar()
@@ -369,6 +392,19 @@ void ImageViewer::buildMenuBar()
 
     fileMenu->addSeparator();
     fileMenu->addAction(tr("&Close"), this, &QWidget::close, QKeySequence::Close);
+
+    QMenu *helpMenu = mb->addMenu(tr("&Help"));
+    helpMenu->addAction(tr("&About texpack-viewer..."), this, [this]() {
+        QMessageBox mb(this);
+        mb.setWindowTitle(tr("About texpack-viewer"));
+        mb.setIconPixmap(QPixmap(":/mondrine.png").scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        mb.setText(tr("<b>texpack-viewer</b> v%1 (build %2)").arg(APP_VERSION).arg(APP_BUILD));
+        mb.setInformativeText(tr(
+            "Texture atlas viewer for .cat files produced by <b>texpack</b>.<br><br>"
+            "Supports RGBA/RGB/paletted images, sprite browsing,<br>"
+            "BMFont atlas preview, and zoom via Ctrl+Wheel."));
+        mb.exec();
+    });
 }
 
 void ImageViewer::updateRecentMenu()

@@ -2,80 +2,64 @@
 <!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook XML V4.3//EN"
 "http://www.oasis-open.org/docbook/xml/4.3/docbookx.dtd">
 <refentry id="texpack.1">
-  <!--  $Id: texpack.1.xml 40 2006-09-18 12:47:11Z b-s-a $ -->
 
   <refmeta>
     <refentrytitle>texpack</refentrytitle>
-
     <manvolnum>1</manvolnum>
-
     <refmiscinfo class="sectdesc">Developer tools</refmiscinfo>
   </refmeta>
 
   <refnamediv id="name">
     <refname>texpack</refname>
-
-    <refpurpose>integration of a large number of small pictures into several
-    large ones</refpurpose>
+    <refpurpose>texture atlas packer and procedural texture generator</refpurpose>
   </refnamediv>
 
   <refsynopsisdiv id="synopsis">
     <cmdsynopsis>
       <command>texpack</command>
-
       <arg choice="opt"><replaceable>options</replaceable></arg>
-
-      <arg choice="plain"><option>--source-dir</option>=<replaceable>&lt;path
-      to directory&gt;</replaceable></arg>
-
-      <arg choice="plain"><option>--output</option>=<replaceable>&lt;file
-      template&gt;</replaceable></arg>
+      <arg choice="plain"><option>--source-dir</option>=<replaceable>DIR</replaceable></arg>
+      <arg choice="plain"><option>--output</option>=<replaceable>TEMPLATE</replaceable></arg>
     </cmdsynopsis>
 
     <cmdsynopsis>
       <command>texpack</command>
-
       <arg choice="opt"><replaceable>options</replaceable></arg>
+      <arg choice="plain"><option>--list</option>=<replaceable>FILE</replaceable></arg>
+      <arg choice="plain"><option>--output</option>=<replaceable>TEMPLATE</replaceable></arg>
+    </cmdsynopsis>
 
-      <arg
-      choice="plain"><option>--list</option>=<replaceable>&lt;file&gt;</replaceable>
-      <option>--output</option>=<replaceable>&lt;file
-      template&gt;</replaceable></arg>
+    <cmdsynopsis>
+      <command>texpack</command>
+      <arg choice="plain"><option>--tool</option>=<replaceable>TOOL</replaceable></arg>
+      <arg choice="opt"><replaceable>tool-options</replaceable></arg>
+      <arg choice="plain"><replaceable>output-file</replaceable></arg>
     </cmdsynopsis>
   </refsynopsisdiv>
 
   <refsect1 id="description">
     <title>DESCRIPTION</title>
 
-    <para>The program texpack is used for integration of a large number of
-    small textures into several large ones. It is necessary for the programs
-    which actively use 3D graphics. Because otherwise the number of data
-    transmitted to the graphic accelerator can be so huge that it will lead to
-    the productivity slowdown.</para>
+    <para><command>texpack</command> packs many small textures into large
+    atlas images for use in 3D and 2D graphics applications. It also includes
+    procedural texture generation tools accessible via the
+    <option>--tool</option> option.</para>
 
-    <para>The given program represents a command line utility. It receives a
-    list of graphic files (directory or a file with a list) on entry. Then
-    these files are packed into a large texture (limited by the specified
-    dimensions). If all files can be placed in it, the next texture is created
-    etc. Information about the extent (quality) of packing, as well as
-    overhead information needed for the subsequent restoration of the initial
-    files (horizontal and vertical displacements and possible rotation) are
-    displayed on the screen (or stored in the file).</para>
+    <para>The program reads graphic files from a directory or file list,
+    packs them into atlas textures (limited by specified dimensions), and
+    outputs the atlas images along with metadata describing sprite
+    positions.</para>
   </refsect1>
 
   <refsect1 id="parameters">
-    <title>NECESARY PARAMETERS</title>
-
-    <para>The following parameters are necessary for the
-    <command>texpack</command>:</para>
+    <title>REQUIRED PARAMETERS</title>
 
     <variablelist remap="IP">
       <varlistentry>
         <term><option>-l</option>, <option>--list</option>
         <replaceable>FILE</replaceable></term>
-
         <listitem>
-          <para>sets file which contains a list of the initial files
+          <para>File containing a list of source images, one per line
           (alternative to <option>-s</option>).</para>
         </listitem>
       </varlistentry>
@@ -83,23 +67,19 @@
       <varlistentry>
         <term><option>-s</option>, <option>--source-dir</option>
         <replaceable>DIR</replaceable></term>
-
         <listitem>
-          <para>sets route to the directory with the initial files
-          (alternative to <option>-l</option>). The program tries to open all
-          files found there. If at least one file has an unsupported format,
-          the program will be aborted.</para>
+          <para>Directory with source images (alternative to
+          <option>-l</option>). All files in the directory will be
+          opened. Unsupported formats cause an error.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><option>-o</option>, <option>--output</option>
-        <replaceable>FILE_TEMPLATE</replaceable></term>
-
+        <replaceable>TEMPLATE</replaceable></term>
         <listitem>
-          <para>sets pattern of output files. All textures generated during
-          operation will be saved under the names FILE_TEMPLATE#.png, where #
-          is a whole number (0, 1, 2...).</para>
+          <para>Output file name template. Atlas textures are saved as
+          TEMPLATE_0.png, TEMPLATE_1.png, etc.</para>
         </listitem>
       </varlistentry>
     </variablelist>
@@ -108,122 +88,562 @@
   <refsect1 id="options">
     <title>OPTIONS</title>
 
-    <para><command>texpack</command> uses the following options:</para>
-
     <variablelist remap="IP">
-      <varlistentry>
-        <term><option>-r</option>, <option>--relative</option></term>
-
-        <listitem>
-          <para>sets ouput of coordinates of the initial picture in relative
-          coordinates (for example, xr = x / result_width).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-f</option>, <option>--file</option>
-        <replaceable>FILE</replaceable></term>
-
-        <listitem>
-          <para>sets output of information for restoration to the indicated
-          file. Without this option the output will be made in stdout (to the
-          console).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-w</option>, <option>--width</option>
-        <replaceable>WIDTH</replaceable></term>
-
-        <listitem>
-          <para>sets width of the generated textures. The width of the
-          generated textures will be equal. If option <option>-n</option>
-          isn't stated, then WIDTH will be rounded up to the nearest larger
-          powers of two (256, 512, 1024, etc). It isn't set by default.</para>
-        </listitem>
-      </varlistentry>
-
       <varlistentry>
         <term><option>-W</option>, <option>--max-width</option>
         <replaceable>WIDTH</replaceable></term>
-
         <listitem>
-          <para>sets maximal width of the generated textures. The given option
-          is more flexible than <option>-w</option>, as it allows the program
-          to choose the optimal width for the result picture. By default, it
-          is 2048.</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-h</option>, <option>--height</option>
-        <replaceable>HEIGHT</replaceable></term>
-
-        <listitem>
-          <para>sets height of the generated textures. Is similar to
-          <option>-w</option>. It isn't set by default.</para>
+          <para>Maximum atlas width. Without <option>-H</option>, forces
+          single-page mode with fixed width and growing height.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><option>-H</option>, <option>--max-height</option>
         <replaceable>HEIGHT</replaceable></term>
-
         <listitem>
-          <para>sets maximal height of the generated textures. By default, it
-          is 2048.</para>
+          <para>Maximum atlas height. Without <option>-W</option>, forces
+          single-page mode with fixed height and growing width. With both
+          <option>-W</option> and <option>-H</option>, enables multi-page
+          mode.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-X</option>, <option>--scale-to-fit</option></term>
+        <listitem>
+          <para>Scale all sprites uniformly to fit within
+          <option>-W</option> x <option>-H</option> bounds. Requires both
+          dimensions.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-A</option>, <option>--algo</option>
+        <replaceable>N</replaceable></term>
+        <listitem>
+          <para>Packing algorithm: 0=auto (tries all, picks best), 1=matrix,
+          2=binary partition, 3=guillotine, 4=maxrects.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-b</option>, <option>--border</option>
+        <replaceable>N</replaceable></term>
+        <listitem>
+          <para>Border width in pixels around each packed sprite.
+          Default: 0.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-G</option>, <option>--texture-border</option>
+        <replaceable>MODE</replaceable></term>
+        <listitem>
+          <para>Border fill mode. Available modes:</para>
+          <variablelist>
+            <varlistentry>
+              <term><literal>empty</literal></term>
+              <listitem><para>Border stays transparent/black (default).</para></listitem>
+            </varlistentry>
+            <varlistentry>
+              <term><literal>mirror</literal></term>
+              <listitem><para>Edge pixels are duplicated outward into the
+              border region. Prevents texture bleeding with bilinear
+              filtering.</para></listitem>
+            </varlistentry>
+            <varlistentry>
+              <term><literal>blur</literal></term>
+              <listitem><para>Edge pixels are mirrored then box-blurred.
+              Creates smooth transitions that work well with mipmapping.</para></listitem>
+            </varlistentry>
+          </variablelist>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-c</option>, <option>--crop-alpha-borders</option>
+        <replaceable>[THRESH]</replaceable></term>
+        <listitem>
+          <para>Trim transparent borders from sprites before packing.
+          Optional threshold 0-100%.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-C</option>, <option>--crop-color-borders</option>
+        <replaceable>[THRESH]</replaceable></term>
+        <listitem>
+          <para>Trim uniform-color borders from sprites. Optional threshold
+          0-100%.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-n</option>, <option>--native-size</option></term>
+        <listitem>
+          <para>Do not round atlas dimensions to powers of two.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-e</option>, <option>--square</option></term>
+        <listitem>
+          <para>Force the output atlas to be square.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-R</option>, <option>--use-rotations</option></term>
+        <listitem>
+          <para>Allow 90-degree rotation of sprites to improve packing
+          density.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-a</option>, <option>--separate-by-alpha</option></term>
+        <listitem>
+          <para>Pack sprites with and without alpha channel separately.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-p</option>, <option>--photoshop-halo</option></term>
+        <listitem>
+          <para>Fix premultiplied-alpha halo artifacts from Photoshop
+          exports.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-D</option>, <option>--debug-borders</option>
+        <replaceable>[RGBA]</replaceable></term>
+        <listitem>
+          <para>Draw dotted debug borders around each packed sprite.
+          Optional RGBA color as 32-bit integer.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-T</option>, <option>--vertex-trim</option></term>
+        <listitem>
+          <para>Generate convex hull vertex data for each sprite. Supports
+          sub-options for atlas tiling, scaling, dilation, and index
+          buffers.</para>
+        </listitem>
+      </varlistentry>
+    </variablelist>
+  </refsect1>
+
+  <refsect1 id="output_options">
+    <title>OUTPUT OPTIONS</title>
+
+    <variablelist remap="IP">
+      <varlistentry>
+        <term><option>-f</option>, <option>--file</option>
+        <replaceable>FILE</replaceable></term>
+        <listitem>
+          <para>Write metadata to FILE instead of stdout.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-r</option>, <option>--relative</option></term>
+        <listitem>
+          <para>Output coordinates in relative (0.0-1.0) format instead of
+          pixel coordinates.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-O</option>, <option>--output-format</option>
+        <replaceable>FORMAT</replaceable></term>
+        <listitem>
+          <para>Output format for sprite metadata. Available formats:</para>
+          <variablelist>
+            <varlistentry>
+              <term><literal>text</literal></term>
+              <listitem><para>Tab-separated values (default).</para></listitem>
+            </varlistentry>
+            <varlistentry>
+              <term><literal>json</literal></term>
+              <listitem><para>JSON object with atlas info and sprites array.</para></listitem>
+            </varlistentry>
+            <varlistentry>
+              <term><literal>xml</literal></term>
+              <listitem><para>XML document with sprite elements.</para></listitem>
+            </varlistentry>
+            <varlistentry>
+              <term><literal>csv</literal></term>
+              <listitem><para>Comma-separated values with header row.</para></listitem>
+            </varlistentry>
+          </variablelist>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--info-header</option>
+        <replaceable>TEMPLATE</replaceable></term>
+        <listitem>
+          <para>Custom header template, written once at the start of output.
+          Supports <literal>%W</literal> (atlas width),
+          <literal>%H</literal> (atlas height), and
+          <literal>%N</literal> (sprite count). Implies custom format mode.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--info-body</option>
+        <replaceable>TEMPLATE</replaceable></term>
+        <listitem>
+          <para>Custom per-sprite template. Uses the same format macros as
+          <option>--format</option> (<literal>%1$s</literal> through
+          <literal>%26$f</literal>). Implies custom format mode.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--info-footer</option>
+        <replaceable>TEMPLATE</replaceable></term>
+        <listitem>
+          <para>Custom footer template. Same macro support as
+          <option>--info-header</option>.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><option>-F</option>, <option>--format</option>
         <replaceable>FORMAT</replaceable></term>
-
         <listitem>
-          <para>sets user format for information output for restoration (see
-          below).</para>
+          <para>Legacy per-sprite format string using printf-style macros
+          (see FORMAT MACROS section). Can also be set via the
+          <envar>TEXPACK_FORMAT</envar> environment variable.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term><option>-b</option>, <option>--border
-        <replaceable>WIDTH</replaceable></option></term>
-
+        <term><option>-E</option>, <option>--output-define</option></term>
         <listitem>
-          <para>sets border width in pixels which should be left between the
-          packed pictures. By default, it is 0.</para>
+          <para>Output C <literal>#define</literal> constants for each
+          sprite.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term><option>-n</option>, <option>--native-size</option></term>
-
+        <term><option>-B</option>, <option>--bmf</option></term>
         <listitem>
-          <para>prohibits round-up of texture sizes to the power of two. At
-          that the quality of work rises steeply.</para>
+          <para>Export AngelCode BMFont .fnt file alongside the atlas.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
-        <term><option>-a</option>, <option>--separate-by-alpha</option></term>
-
+        <term><option>-S</option>, <option>--scale-font-defs</option></term>
         <listitem>
-          <para>makes the program separate the initial pictures which use
-          alpha channel and pack them separately from the others. It helps to
-          save the room when there is a large amount of pictures without alpha
-          channel (or when it is not used).</para>
-        </listitem>
-      </varlistentry>
-
-      <varlistentry>
-        <term><option>-R</option>, <option>--use-rotations</option></term>
-
-        <listitem>
-          <para>makes the program use rotation of the initial textures at 90
-          degrees angle counter-clockwise to improve packing.</para>
+          <para>Rescale AngelCode .fnt glyph coordinates to match atlas
+          positions.</para>
         </listitem>
       </varlistentry>
     </variablelist>
+  </refsect1>
+
+  <refsect1 id="tools">
+    <title>TOOLS</title>
+
+    <para><command>texpack</command> includes built-in texture generation
+    tools, selectable via <option>--tool</option>. The default tool is
+    <literal>texture-packer</literal> (normal atlas packing).</para>
+
+    <refsect2>
+      <title>gen-perlin</title>
+      <para>Generates Perlin noise textures. Noise algorithm ported from
+      Fabian Giesen's ktg library (public domain).</para>
+
+      <cmdsynopsis>
+        <command>texpack</command>
+        <arg choice="plain"><option>--tool</option> gen-perlin</arg>
+        <arg choice="opt">-W <replaceable>width</replaceable></arg>
+        <arg choice="opt">-H <replaceable>height</replaceable></arg>
+        <arg choice="opt">-f <replaceable>frequency</replaceable></arg>
+        <arg choice="opt">-o <replaceable>octaves</replaceable></arg>
+        <arg choice="opt">-p <replaceable>persistence</replaceable></arg>
+        <arg choice="opt">-s <replaceable>seed</replaceable></arg>
+        <arg choice="opt">-m perlin|value</arg>
+        <arg choice="opt">-a</arg>
+        <arg choice="opt">-n</arg>
+        <arg choice="plain"><replaceable>output.png</replaceable></arg>
+      </cmdsynopsis>
+
+      <variablelist>
+        <varlistentry>
+          <term><option>-W</option>, <option>--width</option></term>
+          <listitem><para>Output width in pixels. Must be power of 2.
+          Default: 256.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-H</option>, <option>--height</option></term>
+          <listitem><para>Output height in pixels. Must be power of 2.
+          Default: 256.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-f</option>, <option>--frequency</option></term>
+          <listitem><para>Base frequency as power-of-2 exponent. A value of
+          4 produces a 16x16 grid. Default: 4.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-o</option>, <option>--octaves</option></term>
+          <listitem><para>Number of noise octaves to layer. Default: 6.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-p</option>, <option>--persistence</option></term>
+          <listitem><para>Amplitude scaling factor per octave. Default: 0.5.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-s</option>, <option>--seed</option></term>
+          <listitem><para>Random seed for reproducible output. Default: 0.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-m</option>, <option>--mode</option></term>
+          <listitem><para>Noise type: <literal>perlin</literal> (gradient noise,
+          default) or <literal>value</literal> (value noise).</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-a</option>, <option>--abs</option></term>
+          <listitem><para>Use absolute value of noise (produces ridged patterns).</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-n</option>, <option>--normalize</option></term>
+          <listitem><para>Normalize output to full intensity range.</para></listitem>
+        </varlistentry>
+      </variablelist>
+    </refsect2>
+
+    <refsect2>
+      <title>gen-voronoi</title>
+      <para>Generates Voronoi/cellular textures. Algorithm ported from
+      Fabian Giesen's ktg library (public domain).</para>
+
+      <cmdsynopsis>
+        <command>texpack</command>
+        <arg choice="plain"><option>--tool</option> gen-voronoi</arg>
+        <arg choice="opt">-W <replaceable>width</replaceable></arg>
+        <arg choice="opt">-H <replaceable>height</replaceable></arg>
+        <arg choice="opt">-n <replaceable>num-cells</replaceable></arg>
+        <arg choice="opt">-d <replaceable>min-distance</replaceable></arg>
+        <arg choice="opt">-m inner|outer</arg>
+        <arg choice="opt">-s <replaceable>seed</replaceable></arg>
+        <arg choice="opt">-A <replaceable>amplitude</replaceable></arg>
+        <arg choice="opt">-i</arg>
+        <arg choice="plain"><replaceable>output.png</replaceable></arg>
+      </cmdsynopsis>
+
+      <variablelist>
+        <varlistentry>
+          <term><option>-n</option>, <option>--num-cells</option></term>
+          <listitem><para>Number of cell centers. Default: 32.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-d</option>, <option>--min-distance</option></term>
+          <listitem><para>Minimum distance between cell centers (0-1).
+          Default: 0.1.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-m</option>, <option>--mode</option></term>
+          <listitem><para><literal>inner</literal> (distance to nearest
+          center, default) or <literal>outer</literal> (distance to cell
+          edge, Voronoi diagram).</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-A</option>, <option>--amplitude</option></term>
+          <listitem><para>Distance amplitude scaling. Default: 1.0.</para></listitem>
+        </varlistentry>
+        <varlistentry>
+          <term><option>-i</option>, <option>--invert</option></term>
+          <listitem><para>Invert the output (light cells become dark).</para></listitem>
+        </varlistentry>
+      </variablelist>
+    </refsect2>
+  </refsect1>
+
+  <refsect1 id="format_macros">
+    <title>FORMAT MACROS</title>
+
+    <para>The <option>--format</option> and <option>--info-body</option>
+    options support printf-style macros:</para>
+
+    <para><token>%1$s</token> - atlas filename</para>
+    <para><token>%2$s</token> - source image name</para>
+    <para><token>%3$s</token> - source image file path</para>
+    <para><token>%4$u</token> - rotation indicator (1 or 0)</para>
+    <para><token>%5$u</token> - image format (OpenGL enum)</para>
+    <para><token>%6$u</token> - bytes per pixel</para>
+    <para><token>%7$u</token> - sprite width (pixels)</para>
+    <para><token>%8$u</token> - sprite height (pixels)</para>
+    <para><token>%9$f</token> - sprite relative width</para>
+    <para><token>%10$f</token> - sprite relative height</para>
+    <para><token>%11$u</token> - left coordinate (pixels)</para>
+    <para><token>%12$u</token> - top coordinate (pixels)</para>
+    <para><token>%13$u</token> - right coordinate (pixels)</para>
+    <para><token>%14$u</token> - bottom coordinate (pixels)</para>
+    <para><token>%15$f</token> - left coordinate (relative)</para>
+    <para><token>%16$f</token> - top coordinate (relative)</para>
+    <para><token>%17$f</token> - right coordinate (relative)</para>
+    <para><token>%18$f</token> - bottom coordinate (relative)</para>
+    <para><token>%19$u</token> - left crop margin</para>
+    <para><token>%20$u</token> - right crop margin</para>
+    <para><token>%21$u</token> - top crop margin</para>
+    <para><token>%22$u</token> - bottom crop margin</para>
+    <para><token>%23$f</token> - left crop margin (relative)</para>
+    <para><token>%24$f</token> - right crop margin (relative)</para>
+    <para><token>%25$f</token> - top crop margin (relative)</para>
+    <para><token>%26$f</token> - bottom crop margin (relative)</para>
+
+    <para>The <option>--info-header</option> and
+    <option>--info-footer</option> options support
+    <literal>%W</literal> (atlas width), <literal>%H</literal> (atlas
+    height), and <literal>%N</literal> (total sprite count).</para>
+  </refsect1>
+
+  <refsect1 id="examples">
+    <title>EXAMPLES</title>
+
+    <refsect2>
+      <title>Basic atlas packing</title>
+
+      <para>Pack all images in a directory:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas</command></literallayout>
+
+      <para>Pack from a file list:</para>
+      <literallayout><command>texpack -l filelist.txt -o atlas</command></literallayout>
+
+      <para>Both produce atlas_0.png (and atlas_1.png, ... if overflow).</para>
+    </refsect2>
+
+    <refsect2>
+      <title>Packing modes</title>
+
+      <para>Width-constrained (height grows to fit):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -W 2048</command></literallayout>
+
+      <para>Multi-page with fixed maximum dimensions:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -W 1024 -H 1024</command></literallayout>
+
+      <para>Scale all sprites to fit a single atlas:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -W 512 -H 512 --scale-to-fit</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Border modes</title>
+
+      <para>Add 2-pixel border with mirrored edges (prevents texture bleeding):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -b 2 --texture-border=mirror</command></literallayout>
+
+      <para>Blurred border for mipmap-friendly transitions:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -b 2 --texture-border=blur</command></literallayout>
+
+      <para>Combine cropping with blurred border:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -c -b 1 --texture-border=blur</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Algorithms and optimizations</title>
+
+      <para>Auto-select best algorithm (tries all, picks smallest):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -A 0</command></literallayout>
+
+      <para>MaxRects with rotations and native (non-power-of-2) sizes:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -A 4 -R -n</command></literallayout>
+
+      <para>Force square atlas:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -e</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Output formats</title>
+
+      <para>JSON output:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas --output-format=json -f atlas.json</command></literallayout>
+
+      <para>XML output:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas --output-format=xml -f atlas.xml</command></literallayout>
+
+      <para>CSV output:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas --output-format=csv -f atlas.csv</command></literallayout>
+
+      <para>Custom template (e.g. Lua table):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -f atlas.lua \
+  --info-header='sprites = {\n' \
+  --info-body='  {name="%2$s", x=%11$u, y=%12$u, w=%7$u, h=%8$u},\n' \
+  --info-footer='}\n'</command></literallayout>
+
+      <para>C header defines:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -E</command></literallayout>
+
+      <para>Relative UV coordinates (text mode):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -r</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Font atlas</title>
+
+      <para>Generate AngelCode BMFont atlas:</para>
+      <literallayout><command>texpack -l glyphs.lst -o font -B</command></literallayout>
+
+      <para>Rescale .fnt definitions to match atlas coordinates:</para>
+      <literallayout><command>texpack -l glyphs.lst -o font -S</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Debug and inspection</title>
+
+      <para>Draw colored debug borders around each packed sprite:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -D</command></literallayout>
+
+      <para>Custom debug color (red):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas -D 0xFF0000FF</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Procedural texture generation</title>
+
+      <para>Generate a 512x512 Perlin noise texture:</para>
+      <literallayout><command>texpack --tool gen-perlin -W 512 -H 512 noise.png</command></literallayout>
+
+      <para>High-frequency ridged noise with custom seed:</para>
+      <literallayout><command>texpack --tool gen-perlin -W 256 -H 256 -f 6 -o 8 -a -s 42 ridged.png</command></literallayout>
+
+      <para>Value noise (smoother than Perlin):</para>
+      <literallayout><command>texpack --tool gen-perlin -W 256 -H 256 -m value smooth.png</command></literallayout>
+
+      <para>Generate Voronoi cells (distance to center):</para>
+      <literallayout><command>texpack --tool gen-voronoi -W 512 -H 512 -n 64 cells.png</command></literallayout>
+
+      <para>Voronoi edges (outer mode, inverted):</para>
+      <literallayout><command>texpack --tool gen-voronoi -W 256 -H 256 -n 32 -m outer -i edges.png</command></literallayout>
+
+      <para>Dense cells with minimum spacing:</para>
+      <literallayout><command>texpack --tool gen-voronoi -W 512 -H 512 -n 200 -d 0.03 dense.png</command></literallayout>
+    </refsect2>
+
+    <refsect2>
+      <title>Full workflow example</title>
+
+      <para>Pack sprites with all common options:</para>
+      <literallayout><command>texpack \
+  --source-dir=sprites/ \
+  --output=atlas \
+  -W 2048 \
+  -c \
+  -b 2 --texture-border=blur \
+  -R \
+  --output-format=json \
+  -f atlas.json</command></literallayout>
+
+      <para>Generate a procedural texture, then pack it with other sprites:</para>
+      <literallayout><command>texpack --tool gen-perlin -W 256 -H 256 sprites/background.png
+texpack --tool gen-voronoi -W 128 -H 128 -n 16 sprites/pattern.png
+texpack -s sprites/ -o game_atlas --output-format=json -f game.json</command></literallayout>
+    </refsect2>
   </refsect1>
 
   <refsect1 id="std_parameters">
@@ -232,160 +652,52 @@
     <variablelist remap="IP">
       <varlistentry>
         <term><option>--help</option></term>
-
         <listitem>
-          <para>output of information for the standard output and successful
-          termination.</para>
+          <para>Display help information and exit.</para>
         </listitem>
       </varlistentry>
 
       <varlistentry>
         <term><option>-v</option>, <option>--version</option></term>
-
         <listitem>
-          <para>output of version for the standard output and successful
-          termination.</para>
+          <para>Display version information and exit.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>-q</option>, <option>--quiet</option></term>
+        <listitem>
+          <para>Suppress informational messages.</para>
         </listitem>
       </varlistentry>
     </variablelist>
   </refsect1>
 
-  <refsect1 id="comments">
-    <title>COMMENTS</title>
-
-    <para>The option <option>--format</option> formats information output for
-    restoration. Its notion is used in the function <olink>fprintf(3)</olink>.
-    There are two built-in formats: one is used when the program is launched
-    with the option <option>--relative</option>, and the second - without it.
-    The format can contain any symbols (only the precentage symbol should be
-    doubled: `%%'), as well as macros:</para>
-
-    <para><token>%1$s</token> – name of the obtained texture</para>
-
-    <para><token>%2$s</token> – name of the initial picture</para>
-
-    <para><token>%3$u</token> – horizontal displacement in pixels up to the
-    left edge of the picture</para>
-
-    <para><token>%4$u</token> – vertical displacement in pixels up to the
-    upper edge of the picture</para>
-
-    <para><token>%5$u</token> – horizontal displacement in pixels up to the
-    right edge of the picture</para>
-
-    <para><token>%6$u</token> – vertical displacement in pixels up to the
-    lower edge of the picture</para>
-
-    <para><token>%7$f</token> – relative horizontal displacement up to the
-    left edge of the picture</para>
-
-    <para><token>%8$f</token> – relative vertical displacement up to the upper
-    edge of the picture</para>
-
-    <para><token>%9$f</token> – relative horizontal displacement up to the
-    right edge og the picture</para>
-
-    <para><token>%10$f</token> – relative vertical displacement up to the
-    lower edge of the picture</para>
-
-    <para><token>%11$s</token> – if the picture was rotated, it gets the
-    notion "rotated". Otherwise - nothing.</para>
-
-    <para><token>%12$u</token> – picture width in pixels</para>
-
-    <para><token>%13$u</token> – picture height in pixels</para>
-
-    <para><token>%14$f</token> – relative picture width</para>
-
-    <para><token>%15$f</token> – relative picture height</para>
-  </refsect1>
-
-  <refsect1 id="examples">
-    <title>EXAMPLES</title>
-
-    <para>Let's presume that the directory /home/user/pictures contains a lot
-    of small pictures (smaller than 1024x1024) in <emphasis
-    role="bold">PNG</emphasis> format, some of which have alpha
-    channel...</para>
-
-    <para><command>texpack</command> <option>-s</option>
-    <parameter>/home/user/pictures</parameter> <option>-o</option>
-    <parameter>/home/user/texture</parameter></para>
-
-    <para>Creates several files with names /home/user/texture#.png, where # is
-    a whole number. And the name of the generated file, the name of the
-    initial file and four numbers will be shown at the console.</para>
-
-    <para><command>find</command> <parameter>/home/user/pictures</parameter>
-    <option>-iname</option> <parameter>'*.png'</parameter>
-    <option>-type</option> <parameter>f</parameter> &gt;
-    <parameter>/home/user/pictures/list.txt</parameter> &amp;&amp; \</para>
-
-    <para><command>texpack</command> <option>-l</option>
-    <parameter>/home/user/pictures/list.txt</parameter> <option>-o</option>
-    <parameter>/home/user/pictures/texture</parameter></para>
-
-    <para>The given commands are similar in their action to the previous
-    example except for the fact that if the directory /home/user/pictures
-    contains files with the extension other than 'png', they won't be
-    handled.</para>
-
-    <para><command>texpack</command>
-    <parameter><option>-s</option></parameter>
-    <parameter>/home/user/pictures</parameter> <option>-o</option>
-    <parameter>/home/user/texture</parameter> <option>-W</option>
-    <parameter>1024</parameter> <option>-H</option>
-    <parameter>1024</parameter></para>
-
-    <para>Is similar to the first example but the generated files will have
-    sizes no more than 1024x1024.</para>
-
-    <para><command>texpack</command> <option>-s</option>
-    <parameter>/home/user/pictures</parameter> <option>-o</option>
-    <parameter>/home/user/texture</parameter> <option>-W</option>
-    <parameter>1024</parameter> <option>-H</option>
-    <parameter>1024</parameter> <option>-a</option> <option>-R</option>
-    <option>-r</option></para>
-
-    <para>All pictures will be divided into two sets: the ones with alpha
-    channel and the ones without it. Both sets will be packed separately (at
-    first ones with alpha channel). Some initial pictures will be rotated
-    counter-clockwise at 90 degrees angle. The maximal size of the generated
-    textures won't exceed 1024x1024. Relative displacements will be shown at
-    the console as well as the word "rotated" in the rightmost column for the
-    rotated pictures.</para>
-  </refsect1>
-
   <refsect1 id="notes">
     <title>NOTES</title>
 
-    <para>All relative sizes are stated according to the corresponding size of
-    the result texture. For example, relative displacements across
-    (<varname>oox</varname>) and down (<varname>ooy</varname>) are counted
-    this way: <code>oox = ox / tex_width</code>, <code>ooy = oy /
-    tex_height</code>. <varname>ox</varname> and <varname>oy</varname> here
-    are the horizontal and vertical displacements in pixels and
-    <varname>tex_width</varname> and <varname>tex_height</varname> - sizes of
-    the result texture.</para>
+    <para>All relative coordinates are normalized to the atlas dimensions:
+    <code>x_rel = x / atlas_width</code>,
+    <code>y_rel = y / atlas_height</code>.</para>
 
-    <para>The right and the left sides exceed the bounds of the picture. The
-    following rules are true: <code>right = left + width</code>, <code>bottom
-    = top + height</code></para>
+    <para>Right and bottom coordinates are exclusive:
+    <code>right = left + width</code>,
+    <code>bottom = top + height</code>.</para>
+
+    <para>Procedural generators require power-of-2 dimensions for the noise
+    algorithms to tile correctly.</para>
   </refsect1>
 
   <refsect1 id="exit_values">
     <title>EXIT VALUES</title>
-
-    <para>In case of successful termination <command>texpack</command> returns
-    0 on exit.</para>
+    <para><command>texpack</command> returns 0 on success, non-zero on
+    error.</para>
   </refsect1>
 
   <refsect1 id="see_also">
     <title>SEE ALSO</title>
-
     <para><citerefentry>
         <refentrytitle>fprintf</refentrytitle>
-
         <manvolnum>3</manvolnum>
       </citerefentry>.</para>
   </refsect1>

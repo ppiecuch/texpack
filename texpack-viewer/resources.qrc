@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file>mondrine.png</file>
+    </qresource>
+</RCC>

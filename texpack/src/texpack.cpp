@@ -45,6 +45,8 @@
 #include "vtrimmer.h"
 #include "acfont.h"
 #include "ierror.h"
+#include "blur_border.h"
+#include "gentool.h"
 
 bool fileExists(std::string f) {
 	struct stat finfo;
@@ -87,7 +89,7 @@ static const struct option prg_options[] = {
 	{ "format", required_argument, 0, 'F' },
 	{ "output-define", 0, 0, 'E' },
 	{ "border", required_argument, 0, 'b' },
-	{ "mirror-border", 0, 0, 'M' },
+	{ "texture-border", required_argument, 0, 'G' },
 	{ "native-size", 0, 0, 'n' },
 	{ "separate-by-alpha", 0, 0, 'a' },
 	{ "use-rotations", 0, 0, 'R' },
@@ -100,6 +102,10 @@ static const struct option prg_options[] = {
 	{ "debug-borders", optional_argument, 0, 'D' },
 	{ "quiet", 0, 0, 'q' },
 	{ "scale-to-fit", 0, 0, 'X' },
+	{ "output-format", required_argument, 0, 'O' },
+	{ "info-header", required_argument, 0, 1001 },
+	{ "info-body", required_argument, 0, 1002 },
+	{ "info-footer", required_argument, 0, 1003 },
 	{ 0,0,0,0 }
 };
 static std::string src_dir_name = "";
@@ -107,6 +113,9 @@ static std::string dst_file_name = "";
 static const char * formatA = "%1$s\t%2$s\t%3$s\t%4$u\t%5$u\t%6$u\t%7$u\t%8$u\t%9$f\t%10$f\t%11$u\t%12$u\t%13$u\t%14$u\t%23$f\t%24$f"; // absolute values format
 static const char * formatR = "%1$s\t%2$s\t%3$s\t%4$u\t%5$u\t%6$u\t%15$f\t%16$f\t%17$f\t%18$f\t%19$u\t%20$u\t%21$u\t%22$u\t%25$f\t%26$f";	// relative values format (texture coordinates)
 static const char * format = formatA;
+enum OutputFormat { FMT_TEXT = 0, FMT_JSON, FMT_XML, FMT_CSV, FMT_CUSTOM };
+static OutputFormat output_format = FMT_TEXT;
+static std::string info_header, info_body, info_footer;
 static int max_width = 2048;
 static int max_height = 2048;
 static bool has_max_width  = false;
@@ -116,7 +125,8 @@ static int algo = 1;
 static int border = 0; // total border including mirror
 static bool debug_borders = false;
 static int debug_border_color = 0x803C14DC;
-static bool mirror_border = false;
+enum TextureBorderMode { BORDER_EMPTY = 0, BORDER_MIRROR, BORDER_BLUR };
+static TextureBorderMode texture_border_mode = BORDER_EMPTY;
 static bool convert_size = true;
 static bool output_define = false;
 static bool alpha_separate = false;
@@ -204,17 +214,40 @@ using namespace std;
 //-----------------------------------------------------------------------------
 #ifdef DOCTEST_CONFIG_DISABLE
 int main(int argc, char *argv[]) {
+	// Tool dispatch: check for --tool as first argument
+	if (argc >= 2) {
+		const char *tool_name = nullptr;
+		int tool_argc_offset = 0;
+		if (strcmp(argv[1], "--tool") == 0 && argc >= 3) {
+			tool_name = argv[2]; tool_argc_offset = 2;
+		} else if (strncmp(argv[1], "--tool=", 7) == 0) {
+			tool_name = argv[1] + 7; tool_argc_offset = 1;
+		}
+		if (tool_name) {
+			if (strcmp(tool_name, "texture-packer") == 0) {
+				argc -= tool_argc_offset; argv += tool_argc_offset;
+			} else if (strcmp(tool_name, "gen-perlin") == 0) {
+				return tool_gen_perlin(argc - tool_argc_offset, argv + tool_argc_offset);
+			} else if (strcmp(tool_name, "gen-voronoi") == 0) {
+				return tool_gen_voronoi(argc - tool_argc_offset, argv + tool_argc_offset);
+			} else {
+				fprintf(stderr, "Unknown tool: %s\nAvailable: texture-packer, gen-perlin, gen-voronoi\n", tool_name);
+				return EXIT_FAILURE;
+			}
+		}
+	}
+
 	std::string result_filename; // atlas header file
 	FILE *res_out = stdout; // atlas header file descriptor
 	int bwidth = 0;
 	std::string fileslist;
-	
+
 	const char *envf = getenv("TEXPACK_FORMAT");
 	if (envf && *envf)
 	  format = envf;
 
 	while( 1 ) {
-		int c = x_getopt_long( argc, argv, "s:o:w:W:H:h:A:apT::C::c::uvl:rf:F:b:SEDMBnRqeiX", prg_options, 0);
+		int c = x_getopt_long( argc, argv, "s:o:w:W:H:h:A:apT::C::c::uvl:rf:F:b:G:O:SEDBnRqeiX", prg_options, 0);
 
 		if ( c == -1 )
 			break;
@@ -288,8 +321,43 @@ int main(int argc, char *argv[]) {
 					exit(1);
 				}
 				break;
-			case 'M':
-				mirror_border = true;
+			case 'G':
+				if (strcmp(x_optarg, "empty") == 0)
+					texture_border_mode = BORDER_EMPTY;
+				else if (strcmp(x_optarg, "mirror") == 0)
+					texture_border_mode = BORDER_MIRROR;
+				else if (strcmp(x_optarg, "blur") == 0)
+					texture_border_mode = BORDER_BLUR;
+				else {
+					cerr << "Unknown texture-border mode: " << x_optarg << " (use: empty, mirror, blur)" << endl;
+					exit(1);
+				}
+				break;
+			case 'O':
+				if (strcmp(x_optarg, "text") == 0)
+					output_format = FMT_TEXT;
+				else if (strcmp(x_optarg, "json") == 0)
+					output_format = FMT_JSON;
+				else if (strcmp(x_optarg, "xml") == 0)
+					output_format = FMT_XML;
+				else if (strcmp(x_optarg, "csv") == 0)
+					output_format = FMT_CSV;
+				else {
+					cerr << "Unknown output format: " << x_optarg << " (use: text, json, xml, csv)" << endl;
+					exit(1);
+				}
+				break;
+			case 1001:
+				info_header = x_optarg;
+				if (output_format == FMT_TEXT) output_format = FMT_CUSTOM;
+				break;
+			case 1002:
+				info_body = x_optarg;
+				if (output_format == FMT_TEXT) output_format = FMT_CUSTOM;
+				break;
+			case 1003:
+				info_footer = x_optarg;
+				if (output_format == FMT_TEXT) output_format = FMT_CUSTOM;
 				break;
 			case 'D':
 				debug_borders = true;
@@ -770,6 +838,30 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 	table.set_border_style(FT_PLAIN_STYLE);
 	table << fort::header << "Atlas" << "Texture" << "Rot" << "Fmt" << "Bpp" << "Width" << "Height" << fort::endr;
 
+	// Write header for structured formats
+	if (res_file != stdout) {
+		switch (output_format) {
+		case FMT_JSON:
+			fprintf(res_file, "{\n  \"atlas\": {\"width\": %d, \"height\": %d, \"file\": \"%s\"},\n  \"sprites\": [\n", width, height, holder.c_str());
+			break;
+		case FMT_XML:
+			fprintf(res_file, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<atlas width=\"%d\" height=\"%d\" file=\"%s\">\n", width, height, holder.c_str());
+			break;
+		case FMT_CSV:
+			fprintf(res_file, "atlas,name,path,rotated,format,bpp,width,height,x,y,right,bottom\n");
+			break;
+		case FMT_CUSTOM:
+			if (!info_header.empty()) {
+				std::string h = replaceall(replaceall(replaceall(info_header, "\\n", "\n"), "\\t", "\t"), "\\r", "\r");
+				h = replaceall(replaceall(h, "%W", std::to_string(width)), "%H", std::to_string(height));
+				h = replaceall(h, "%N", std::to_string((int)rects.size()));
+				fprintf(res_file, "%s", h.c_str());
+			}
+			break;
+		default: break;
+		}
+	}
+
 	int index = 0; for( IArrayRects::const_iterator i = rects.begin(); i != rects.end(); i++ ) {
 		int x_border = ( i->w < max_width ) ? border : 0;
 		int y_border = ( i->h < max_height ) ? border : 0;
@@ -814,34 +906,87 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 			<< i->rotated << image->format << image->bpp << rect.w << rect.h
 			<< fort::endr;
 		if (res_file != stdout) {
-			fprintf( res_file, format,
-				 /*  1 */ holder.c_str(),	//name of holder
-				 /*  2 */ texname.c_str(),	//name of texture
-				 /*  3 */ texpath == "." ? "" : texpath.c_str(),
-				 /*  4 */ i->rotated ? 1 : 0,
-				 /*  5 */ (unsigned)image->format,
-				 /*  6 */ (unsigned)image->bpp,
-				 /*  7 */ (unsigned)rect.w,
-				 /*  8 */ (unsigned)rect.h,
-				 /*  9 */ (float)rect.w/width,
-				 /* 10 */ (float)rect.h/height,
-				 /* 11 */ (unsigned)left,
-				 /* 12 */ (unsigned)top,
-				 /* 13 */ (unsigned)right,
-				 /* 14 */ (unsigned)bottom,
-				 /* 15 */ (float)left/width,
-				 /* 16 */ (float)top/height,
-				 /* 17 */ (float)right/width,
-				 /* 18 */ (float)bottom/height,
-				 /* 19 */ (unsigned)i->cl,
-				 /* 20 */ (unsigned)i->cr,
-				 /* 21 */ (unsigned)i->ct,
-				 /* 22 */ (unsigned)i->cb,
-				 /* 23 */ (float)i->cl/width,
-				 /* 24 */ (float)i->cr/width,
-				 /* 25 */ (float)i->ct/height,
-				 /* 26 */ (float)i->cb/height );
-			fputc('\n', res_file);
+			const char *tp = texpath == "." ? "" : texpath.c_str();
+			switch (output_format) {
+			case FMT_JSON:
+				if (index > 0) fprintf(res_file, ",\n");
+				fprintf(res_file, "    {\"name\": \"%s\", \"path\": \"%s\", \"x\": %u, \"y\": %u, \"w\": %u, \"h\": %u, \"rotated\": %s}",
+					texname.c_str(), tp, left, top, (unsigned)rect.w, (unsigned)rect.h,
+					i->rotated ? "true" : "false");
+				break;
+			case FMT_XML:
+				fprintf(res_file, "  <sprite name=\"%s\" path=\"%s\" x=\"%u\" y=\"%u\" w=\"%u\" h=\"%u\" rotated=\"%s\"/>\n",
+					texname.c_str(), tp, left, top, (unsigned)rect.w, (unsigned)rect.h,
+					i->rotated ? "true" : "false");
+				break;
+			case FMT_CSV:
+				fprintf(res_file, "%s,%s,%s,%d,%u,%u,%u,%u,%u,%u,%u,%u\n",
+					holder.c_str(), texname.c_str(), tp,
+					i->rotated ? 1 : 0, (unsigned)image->format, (unsigned)image->bpp,
+					(unsigned)rect.w, (unsigned)rect.h, left, top, right, bottom);
+				break;
+			case FMT_CUSTOM:
+				if (!info_body.empty()) {
+					fprintf(res_file, info_body.c_str(),
+						 /*  1 */ holder.c_str(),
+						 /*  2 */ texname.c_str(),
+						 /*  3 */ tp,
+						 /*  4 */ i->rotated ? 1 : 0,
+						 /*  5 */ (unsigned)image->format,
+						 /*  6 */ (unsigned)image->bpp,
+						 /*  7 */ (unsigned)rect.w,
+						 /*  8 */ (unsigned)rect.h,
+						 /*  9 */ (float)rect.w/width,
+						 /* 10 */ (float)rect.h/height,
+						 /* 11 */ (unsigned)left,
+						 /* 12 */ (unsigned)top,
+						 /* 13 */ (unsigned)right,
+						 /* 14 */ (unsigned)bottom,
+						 /* 15 */ (float)left/width,
+						 /* 16 */ (float)top/height,
+						 /* 17 */ (float)right/width,
+						 /* 18 */ (float)bottom/height,
+						 /* 19 */ (unsigned)i->cl,
+						 /* 20 */ (unsigned)i->cr,
+						 /* 21 */ (unsigned)i->ct,
+						 /* 22 */ (unsigned)i->cb,
+						 /* 23 */ (float)i->cl/width,
+						 /* 24 */ (float)i->cr/width,
+						 /* 25 */ (float)i->ct/height,
+						 /* 26 */ (float)i->cb/height );
+				}
+				break;
+			default: // FMT_TEXT
+				fprintf( res_file, format,
+					 /*  1 */ holder.c_str(),
+					 /*  2 */ texname.c_str(),
+					 /*  3 */ tp,
+					 /*  4 */ i->rotated ? 1 : 0,
+					 /*  5 */ (unsigned)image->format,
+					 /*  6 */ (unsigned)image->bpp,
+					 /*  7 */ (unsigned)rect.w,
+					 /*  8 */ (unsigned)rect.h,
+					 /*  9 */ (float)rect.w/width,
+					 /* 10 */ (float)rect.h/height,
+					 /* 11 */ (unsigned)left,
+					 /* 12 */ (unsigned)top,
+					 /* 13 */ (unsigned)right,
+					 /* 14 */ (unsigned)bottom,
+					 /* 15 */ (float)left/width,
+					 /* 16 */ (float)top/height,
+					 /* 17 */ (float)right/width,
+					 /* 18 */ (float)bottom/height,
+					 /* 19 */ (unsigned)i->cl,
+					 /* 20 */ (unsigned)i->cr,
+					 /* 21 */ (unsigned)i->ct,
+					 /* 22 */ (unsigned)i->cb,
+					 /* 23 */ (float)i->cl/width,
+					 /* 24 */ (float)i->cr/width,
+					 /* 25 */ (float)i->ct/height,
+					 /* 26 */ (float)i->cb/height );
+				fputc('\n', res_file);
+				break;
+			}
 		}
 		fprintf( cat_file, "%d;%s;%s;%s;%d;%d;%d;%d;%d;%d;%d;%d;%d;%f;%f;%d;%d;%d;%d;%f;%f;%f;%f;%f;%f;%f;%f;",
 			 /*  0 */ index,
@@ -876,6 +1021,26 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 	if (res_file == stdout) {
 		table << fort::separator;
 		std::cout << table.to_string() << std::endl;
+	}
+	// Write footer for structured formats
+	if (res_file != stdout) {
+		switch (output_format) {
+		case FMT_JSON:
+			fprintf(res_file, "\n  ]\n}\n");
+			break;
+		case FMT_XML:
+			fprintf(res_file, "</atlas>\n");
+			break;
+		case FMT_CUSTOM:
+			if (!info_footer.empty()) {
+				std::string f = replaceall(replaceall(replaceall(info_footer, "\\n", "\n"), "\\t", "\t"), "\\r", "\r");
+				f = replaceall(replaceall(f, "%W", std::to_string(width)), "%H", std::to_string(height));
+				f = replaceall(f, "%N", std::to_string(index));
+				fprintf(res_file, "%s", f.c_str());
+			}
+			break;
+		default: break;
+		}
 	}
 	if (output_define)
 		define_list += ssprintf( "#define %s_count %d\n", prefix.c_str(), index );
@@ -921,12 +1086,12 @@ void putImagesToForm(const Stb::ImagePtr &form, const IArrayRects &rects ) {
 		}
 		// place image
 		form->set_pixels( rect.x + x_border, rect.y + y_border, rect.w - 2 * x_border, rect.h - 2 * y_border, image->img );
-		// and optionally copy border pixels
-		if (mirror_border)
+		// optionally fill border pixels
+		if (texture_border_mode == BORDER_MIRROR || texture_border_mode == BORDER_BLUR)
 		{
 		  uint bx = max(0, x_border - 1);
 		  uint by = max(0, y_border - 1);
-		  
+
 		  // copy borders:
 		  const Stb::ImagePtr &topb = image->img->copy_pixels( 0, 0, rect.w - 2 * x_border, 1 );
 		  const Stb::ImagePtr &botb = image->img->copy_pixels( 0, rect.h - 2 * y_border - 1, rect.w - 2 * x_border, 1 );
@@ -938,22 +1103,25 @@ void putImagesToForm(const Stb::ImagePtr &form, const IArrayRects &rects ) {
 		  const Stb::ImagePtr &leftp = image->img->copy_pixels( rect.w - 2 * x_border - 1, rect.h - 2 * y_border - 1, 1, 1 );
 		  const Stb::ImagePtr &rightp = image->img->copy_pixels( rect.w - 2 * x_border - 1, 0, 1, 1 );
 		  // duplicate borders around the image:
-		  for(int k=0; k<by; k++)
-		    form->set_pixels(rect.x + x_border, rect.y + y_border - k - 1, rect.w - 2 * x_border, 1, topb); // top
-		  for(int k=0; k<by; k++)
-		    form->set_pixels(rect.x + x_border, rect.y + rect.h - y_border + k, rect.w - 2 * x_border, 1, botb); // bottom
-		  for(int k=0; k<bx; k++)
-		    form->set_pixels(rect.x + x_border - k - 1, rect.y + y_border, 1, rect.h - 2 * y_border, leftb); // left
-		  for(int k=0; k<bx; k++)
-		    form->set_pixels(rect.x + rect.w - x_border + k, rect.y + y_border, 1, rect.h - 2 * y_border, rightb); // right
+		  for(int k=0; k<(int)by; k++)
+		    form->set_pixels(rect.x + x_border, rect.y + y_border - k - 1, rect.w - 2 * x_border, 1, topb);
+		  for(int k=0; k<(int)by; k++)
+		    form->set_pixels(rect.x + x_border, rect.y + rect.h - y_border + k, rect.w - 2 * x_border, 1, botb);
+		  for(int k=0; k<(int)bx; k++)
+		    form->set_pixels(rect.x + x_border - k - 1, rect.y + y_border, 1, rect.h - 2 * y_border, leftb);
+		  for(int k=0; k<(int)bx; k++)
+		    form->set_pixels(rect.x + rect.w - x_border + k, rect.y + y_border, 1, rect.h - 2 * y_border, rightb);
 		  // fill up corners:
-		  for(int k=0; k<by; k++)
-		    for(int m=0; m<bx; m++) {
+		  for(int k=0; k<(int)by; k++)
+		    for(int m=0; m<(int)bx; m++) {
 		      form->set_pixels(rect.x + x_border - m - 1, rect.y + y_border - k - 1, 1, 1, topp);
 		      form->set_pixels(rect.x + x_border - m - 1, rect.y + rect.h - y_border + k, 1, 1, botp);
 		      form->set_pixels(rect.x + rect.w - x_border + m, rect.y + rect.h - y_border + k, 1, 1, leftp);
 		      form->set_pixels(rect.x + rect.w - x_border + m, rect.y + y_border - k - 1, 1, 1, rightp);
 		    }
+
+		  if (texture_border_mode == BORDER_BLUR)
+		    blur_border_region(form, rect.x, rect.y, rect.w, rect.h, x_border, y_border);
 		}
 		// now we can mark debug borders pixels:
 		if (debug_borders) {
@@ -1150,12 +1318,16 @@ void help(void) {
 	cout<<"   \t                       without -W/-H: single-page, auto bin size (default)\n";
 	cout<<"   \t                       with -W and -H: multi-page\n";
 	cout<<" -A\t--algo=ALGO            select packing algorithm (1,2,3)\n";
-	cout<<" -F\t--format=FORMAT        user defined format of output\n";
+	cout<<" -F\t--format=FORMAT        user defined format of output (legacy)\n";
+	cout<<" -O\t--output-format=FMT    output format: text (default), json, xml, csv\n";
+	cout<<"   \t--info-header=TMPL     custom header template (implies custom format)\n";
+	cout<<"   \t--info-body=TMPL       custom per-sprite template (uses format macros)\n";
+	cout<<"   \t--info-footer=TMPL     custom footer template\n";
 	cout<<" -E\t--output-define        output #define list with image names\n";
 	cout<<" -D\t--debug-borders[=RGBA] mark border pixels for debug purposes\n";
 	cout<<"   \t                       optionally specify color for border pixels (as 32 bit integer)\n";
 	cout<<" -b\t--border=NUMBER	   border size around each source images\n";
-	cout<<" -b\t--mirror-border        mirror of border-1 of edge pixels\n";
+	cout<<" -G\t--texture-border=MODE  border fill mode: empty (default), mirror, blur\n";
 	cout<<" -n\t--native-size          do not use discrete sizes (2, 4, 8,.. 256, 512...)\n";
 	cout<<" -e\t--square               make the resulting texture square one\n";
 	cout<<" -p\t--photoshop-halo       fix photoshop 'halo' effect\n";
@@ -1372,6 +1544,9 @@ struct GlobalsGuard {
 	bool convert_size_, use_rotations_, quiet_, crop_color_borders_, crop_alpha_borders_;
 	bool has_max_width_, has_max_height_, scale_to_fit_;
 	int crop_color_treshold_, crop_alpha_treshold_;
+	TextureBorderMode texture_border_mode_;
+	OutputFormat output_format_;
+	std::string info_header_, info_body_, info_footer_;
 
 	GlobalsGuard()
 		: max_width_(max_width), max_height_(max_height), border_(border), algo_(algo),
@@ -1380,7 +1555,10 @@ struct GlobalsGuard {
 		  crop_alpha_borders_(crop_alpha_borders),
 		  has_max_width_(has_max_width), has_max_height_(has_max_height),
 		  scale_to_fit_(scale_to_fit),
-		  crop_color_treshold_(crop_color_treshold), crop_alpha_treshold_(crop_alpha_treshold)
+		  crop_color_treshold_(crop_color_treshold), crop_alpha_treshold_(crop_alpha_treshold),
+		  texture_border_mode_(texture_border_mode),
+		  output_format_(output_format),
+		  info_header_(info_header), info_body_(info_body), info_footer_(info_footer)
 	{}
 	~GlobalsGuard() {
 		max_width = max_width_; max_height = max_height_; border = border_; algo = algo_;
@@ -1390,6 +1568,9 @@ struct GlobalsGuard {
 		has_max_width = has_max_width_; has_max_height = has_max_height_;
 		scale_to_fit = scale_to_fit_;
 		crop_color_treshold = crop_color_treshold_; crop_alpha_treshold = crop_alpha_treshold_;
+		texture_border_mode = texture_border_mode_;
+		output_format = output_format_;
+		info_header = info_header_; info_body = info_body_; info_footer = info_footer_;
 	}
 };
 
@@ -1873,12 +2054,7 @@ TEST_CASE("integration: pack images with -B flag — .fnt has correct structure"
     GlobalsGuard g;
     bmf_export = true;
 
-    std::vector<std::string> files = listFiles(TESTS_DATA_DIR);
-    for (auto it = files.begin(); it != files.end(); ) {
-        std::string ext = get_extension(*it);
-        if (ext != "png" && ext != "jpg") it = files.erase(it);
-        else ++it;
-    }
+    auto files = getPngFiles(TESTS_DATA_DIR);
     if (files.size() > 8) files.resize(8);
     REQUIRE(!files.empty());
 

@@ -16,6 +16,10 @@ Variants:
     multi_page    -W 256 -H 256, small bin, expects > 1 atlas
     scale_to_fit  -W 512 -H 512 --scale-to-fit, expects 1 atlas
     pow2          power-of-two dimensions (no -n), single-page
+    blur_border   pack with -b 2 --texture-border=blur
+    json_output   pack with --output-format=json
+    gen_perlin    generate 128x128 Perlin noise texture
+    gen_voronoi   generate 128x128 Voronoi texture
     all           run every variant above
 
 Output goes to tests/output/<variant>/.
@@ -23,8 +27,11 @@ Output goes to tests/output/<variant>/.
 Examples:
     python test.py full
     python test.py single_page scale_to_fit
+    python test.py gen_perlin gen_voronoi
     python test.py all
 """
+
+from __future__ import annotations
 
 import os
 import sys
@@ -190,6 +197,85 @@ def variant_pow2():
                expected_atlas_count=1)
 
 
+def variant_blur_border():
+    """Pack with blurred border — must produce 1 atlas with larger dims than no-border."""
+    sprites = all_sprites()
+    return run("blur_border", sprites, algo=None,
+               extra_args=["-b2", "--texture-border=blur"],
+               expected_atlas_count=1)
+
+
+def variant_json_output():
+    """Pack with JSON output — must produce valid JSON file."""
+    sprites = all_sprites()
+    out_subdir = OUT_DIR / "json_output"
+    out_subdir.mkdir(parents=True, exist_ok=True)
+    json_file = out_subdir / "atlas.json"
+
+    ok = run("json_output", sprites, algo=None,
+             extra_args=["--output-format=json", f"-f{json_file}"],
+             expected_atlas_count=1)
+    if not ok:
+        return False
+
+    import json
+    try:
+        data = json.loads(json_file.read_text())
+        assert "atlas" in data, "missing 'atlas' key"
+        assert "sprites" in data, "missing 'sprites' key"
+        assert len(data["sprites"]) > 0, "empty sprites array"
+        assert "width" in data["atlas"], "missing atlas width"
+        print(f"  JSON valid: {len(data['sprites'])} sprites, atlas {data['atlas']['width']}x{data['atlas']['height']}")
+    except (json.JSONDecodeError, AssertionError) as e:
+        print(f"  FAIL: JSON validation error: {e}")
+        return False
+    return True
+
+
+def run_tool(name: str, tool_args: list[str], expected_file: str):
+    """Run a --tool sub-command and verify it produces the expected output file."""
+    out_subdir = OUT_DIR / name
+    out_subdir.mkdir(parents=True, exist_ok=True)
+
+    output_path = out_subdir / expected_file
+    cmd = [str(TEXPACK)] + tool_args + [str(output_path)]
+
+    print(f"[{name}]  cmd: texpack {' '.join(tool_args)} {expected_file}")
+    result = subprocess.run(cmd, capture_output=True, text=True)
+
+    if result.returncode != 0:
+        print(f"  ERROR (exit {result.returncode})")
+        if result.stderr:
+            print(result.stderr[:400])
+        return False
+
+    if not output_path.exists():
+        print(f"  FAIL: output file not created: {output_path}")
+        return False
+
+    size = output_path.stat().st_size
+    if size == 0:
+        print(f"  FAIL: output file is empty")
+        return False
+
+    print(f"  -> {output_path.name} ({size} bytes)")
+    return True
+
+
+def variant_gen_perlin():
+    """Generate a Perlin noise texture."""
+    return run_tool("gen_perlin",
+                    ["--tool", "gen-perlin", "-W", "128", "-H", "128", "-f", "4", "-o", "6", "-s", "42"],
+                    "noise.png")
+
+
+def variant_gen_voronoi():
+    """Generate a Voronoi cell texture."""
+    return run_tool("gen_voronoi",
+                    ["--tool", "gen-voronoi", "-W", "128", "-H", "128", "-n", "16", "-d", "0.1", "-s", "42"],
+                    "voronoi.png")
+
+
 def main():
     if not TEXPACK.exists():
         sys.exit(f"texpack not found at {TEXPACK}")
@@ -200,9 +286,10 @@ def main():
 
     MODE_VARIANTS = ["single_page", "constrained_w", "constrained_h",
                      "multi_page", "scale_to_fit", "pow2"]
+    TOOL_VARIANTS = ["blur_border", "json_output", "gen_perlin", "gen_voronoi"]
 
     if "all" in args:
-        args = list(VARIANT_SIZES.keys()) + ["rand", "full", "algo"] + MODE_VARIANTS
+        args = list(VARIANT_SIZES.keys()) + ["rand", "full", "algo"] + MODE_VARIANTS + TOOL_VARIANTS
 
     results = {}
     for arg in args:
@@ -226,8 +313,16 @@ def main():
             results[arg] = variant_scale_to_fit()
         elif arg == "pow2":
             results[arg] = variant_pow2()
+        elif arg == "blur_border":
+            results[arg] = variant_blur_border()
+        elif arg == "json_output":
+            results[arg] = variant_json_output()
+        elif arg == "gen_perlin":
+            results[arg] = variant_gen_perlin()
+        elif arg == "gen_voronoi":
+            results[arg] = variant_gen_voronoi()
         else:
-            valid = "1 2 3 4 5 rand full algo single_page constrained_w constrained_h multi_page scale_to_fit pow2 all"
+            valid = "1 2 3 4 5 rand full algo single_page constrained_w constrained_h multi_page scale_to_fit pow2 blur_border json_output gen_perlin gen_voronoi all"
             print(f"Unknown variant: {arg}  (valid: {valid})")
 
     failed = [k for k, v in results.items() if not v]

@@ -16,6 +16,10 @@ INCLUDEPATH += ../src ../ext
 
 SOURCES += \
 	acfont.cpp \
+	blur_border.cpp \
+	gentool_common.cpp \
+	gentool_noise.cpp \
+	gentool_voronoi.cpp \
 	../ext/tinyxml2/tinyxml2.cpp \
 	crop_border.cpp \
 	fix_halo.cpp \
@@ -33,6 +37,9 @@ SOURCES += \
 
 HEADERS += \
 	acfont.h \
+	blur_border.h \
+	gentool.h \
+	gentool_common.h \
 	../ext/tinyxml2/tinyxml2.h \
 	crop_border.h \
 	fix_halo.h \

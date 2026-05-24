@@ -1,306 +1,848 @@
-.TH TEXPACK 1 "" "texpack 0.97" "User Commands"
-.SH NAME
-texpack \- pack many small images into one or more large texture atlases
-.SH SYNOPSIS
-.B texpack
-[\fIoptions\fR]
-.B \-\-source\-dir=\fIDIR\fR
-.B \-\-output=\fITEMPLATE\fR
-.br
-.B texpack
-[\fIoptions\fR]
-.B \-\-list=\fIFILE\fR
-.B \-\-output=\fITEMPLATE\fR
-
-.SH DESCRIPTION
-.B texpack
-packs a collection of source images (PNG, JPEG, BMP, \fIetc.\fR) into one or
-more large atlas textures.
-Each atlas is saved as a PNG file; a companion data record (written to stdout
-or a file via \fB\-f\fR) describes where each source image was placed so it
-can be reconstructed at runtime.
-
-The data record format is configurable with \fB\-F\fR / \fBTEXPACK_FORMAT\fR.
-Images that do not fit in the current atlas start a new one.
-
-.SH REQUIRED PARAMETERS
-.TP
-\fB\-l\fR, \fB\-\-list\fR=\fIFILE\fR
-Read source image paths from \fIFILE\fR, one per line.
-Append \fB\-\fR to a path to strip the directory component from the image ID.
-Append \fB*\fR to use the full path as the image ID instead of just the filename.
-Alternative to \fB\-s\fR.
-.TP
-\fB\-s\fR, \fB\-\-source\-dir\fR=\fIDIR\fR
-Pack all image files found directly inside \fIDIR\fR.
-Alternative to \fB\-l\fR.
-.TP
-\fB\-o\fR, \fB\-\-output\fR=\fITEMPLATE\fR
-Output file name template.
-Atlas files are written as \fITEMPLATE\fB0.png\fR, \fITEMPLATE\fB1.png\fR, \fIetc.\fR
-
-.SH OPTIONS
-.TP
-\fB\-q\fR, \fB\-\-quiet\fR
-Suppress informational messages.
-.TP
-\fB\-r\fR, \fB\-\-relative\fR
-Output coordinates in relative (0.0\(en1.0) form instead of absolute pixels.
-Selects the built\-in \fBformatR\fR format string; see \fBFORMAT MACROS\fR.
-.TP
-\fB\-f\fR, \fB\-\-file\fR=\fIFILE\fR
-Write the data record to \fIFILE\fR instead of stdout.
-.TP
-\fB\-F\fR, \fB\-\-format\fR=\fIFORMAT\fR
-Override the data\-record format string.
-Can also be set via the environment variable \fBTEXPACK_FORMAT\fR.
-See \fBFORMAT MACROS\fR.
-.TP
-\fB\-E\fR, \fB\-\-output\-define\fR
-Also emit a C \fB#define\fR for each packed image name.
-.TP
-\fB\-W\fR, \fB\-\-max\-width\fR=\fIWIDTH\fR
-Constrain atlas width.
-The packing mode depends on whether both \fB\-W\fR and \fB\-H\fR are given:
-.RS
-.TP
-\fB\-W\fR only
-Single atlas; width is fixed, height grows to fit all sprites.
-.TP
-\fB\-H\fR only
-Single atlas; height is fixed, width grows to fit all sprites.
-.TP
-Neither \fB\-W\fR nor \fB\-H\fR
-Single atlas; both dimensions are chosen automatically (smallest bin that fits).
-.TP
-Both \fB\-W\fR and \fB\-H\fR
-Multi\-page mode: sprites that do not fit in a \fIW\fR×\fIH\fR atlas overflow
-to additional atlases (\fITEMPLATE\fB0.png\fR, \fITEMPLATE\fB1.png\fR, \fIetc.\fR).
-.TP
-Both \fB\-W\fR and \fB\-H\fR with \fB\-X\fR
-Single atlas; all sprites are scaled down uniformly so everything fits in
-the given \fIW\fR×\fIH\fR page.
+'\" t
+.\"     Title: texpack
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
+.\"      Date: 05/24/2026
+.\"    Manual: Developer tools
+.\"    Source: Developer tools
+.\"  Language: English
+.\"
+.TH "TEXPACK" "1" "05/24/2026" "Developer tools" "Developer tools"
+.\" -----------------------------------------------------------------
+.\" * Define some portability stuff
+.\" -----------------------------------------------------------------
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.\" http://bugs.debian.org/507673
+.\" http://lists.gnu.org/archive/html/groff/2009-02/msg00013.html
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.\" -----------------------------------------------------------------
+.\" * set default formatting
+.\" -----------------------------------------------------------------
+.\" disable hyphenation
+.nh
+.\" disable justification (adjust text to left margin only)
+.ad l
+.\" -----------------------------------------------------------------
+.\" * MAIN CONTENT STARTS HERE *
+.\" -----------------------------------------------------------------
+.SH "NAME"
+texpack \- texture atlas packer and procedural texture generator
+.SH "SYNOPSIS"
+.HP \w'\fBtexpack\fR\ 'u
+\fBtexpack\fR [\fIoptions\fR] \fB\-\-source\-dir\fR=\fIDIR\fR \fB\-\-output\fR=\fITEMPLATE\fR
+.HP \w'\fBtexpack\fR\ 'u
+\fBtexpack\fR [\fIoptions\fR] \fB\-\-list\fR=\fIFILE\fR \fB\-\-output\fR=\fITEMPLATE\fR
+.HP \w'\fBtexpack\fR\ 'u
+\fBtexpack\fR \fB\-\-tool\fR=\fITOOL\fR [\fItool\-options\fR] \fIoutput\-file\fR
+.SH "DESCRIPTION"
+.PP
+\fBtexpack\fR
+packs many small textures into large atlas images for use in 3D and 2D graphics applications\&. It also includes procedural texture generation tools accessible via the
+\fB\-\-tool\fR
+option\&.
+.PP
+The program reads graphic files from a directory or file list, packs them into atlas textures (limited by specified dimensions), and outputs the atlas images along with metadata describing sprite positions\&.
+.SH "REQUIRED PARAMETERS"
+.PP
+\fB\-l\fR, \fB\-\-list\fR \fIFILE\fR
+.RS 4
+File containing a list of source images, one per line (alternative to
+\fB\-s\fR)\&.
 .RE
-.TP
-\fB\-H\fR, \fB\-\-max\-height\fR=\fIHEIGHT\fR
-Constrain atlas height.
-See \fB\-W\fR for how the combination of \fB\-W\fR and \fB\-H\fR selects the packing mode.
-.TP
+.PP
+\fB\-s\fR, \fB\-\-source\-dir\fR \fIDIR\fR
+.RS 4
+Directory with source images (alternative to
+\fB\-l\fR)\&. All files in the directory will be opened\&. Unsupported formats cause an error\&.
+.RE
+.PP
+\fB\-o\fR, \fB\-\-output\fR \fITEMPLATE\fR
+.RS 4
+Output file name template\&. Atlas textures are saved as TEMPLATE_0\&.png, TEMPLATE_1\&.png, etc\&.
+.RE
+.SH "OPTIONS"
+.PP
+\fB\-W\fR, \fB\-\-max\-width\fR \fIWIDTH\fR
+.RS 4
+Maximum atlas width\&. Without
+\fB\-H\fR, forces single\-page mode with fixed width and growing height\&.
+.RE
+.PP
+\fB\-H\fR, \fB\-\-max\-height\fR \fIHEIGHT\fR
+.RS 4
+Maximum atlas height\&. Without
+\fB\-W\fR, forces single\-page mode with fixed height and growing width\&. With both
+\fB\-W\fR
+and
+\fB\-H\fR, enables multi\-page mode\&.
+.RE
+.PP
 \fB\-X\fR, \fB\-\-scale\-to\-fit\fR
-Scale all sprites down uniformly so they fit in a single \fIW\fR×\fIH\fR atlas.
-Requires both \fB\-W\fR and \fB\-H\fR.
-A binary search over the scale factor ensures the tightest possible fit.
-.TP
-\fB\-A\fR, \fB\-\-algo\fR=\fIN\fR
-Select the packing algorithm:
-.RS
-.TP
-\fB0\fR
-Auto \(em try all algorithms and keep the smallest result (default).
-.TP
-\fB1\fR
-Matrix (row\-by\-row strip packing).
-.TP
-\fB2\fR
-Binary\-partition (BSP).
-.TP
-\fB3\fR
-Guillotine.
-.TP
-\fB4\fR
-MaxRects.
+.RS 4
+Scale all sprites uniformly to fit within
+\fB\-W\fR
+x
+\fB\-H\fR
+bounds\&. Requires both dimensions\&.
 .RE
-.TP
+.PP
+\fB\-A\fR, \fB\-\-algo\fR \fIN\fR
+.RS 4
+Packing algorithm: 0=auto (tries all, picks best), 1=matrix, 2=binary partition, 3=guillotine, 4=maxrects\&.
+.RE
+.PP
+\fB\-b\fR, \fB\-\-border\fR \fIN\fR
+.RS 4
+Border width in pixels around each packed sprite\&. Default: 0\&.
+.RE
+.PP
+\fB\-G\fR, \fB\-\-texture\-border\fR \fIMODE\fR
+.RS 4
+Border fill mode\&. Available modes:
+.PP
+empty
+.RS 4
+Border stays transparent/black (default)\&.
+.RE
+.PP
+mirror
+.RS 4
+Edge pixels are duplicated outward into the border region\&. Prevents texture bleeding with bilinear filtering\&.
+.RE
+.PP
+blur
+.RS 4
+Edge pixels are mirrored then box\-blurred\&. Creates smooth transitions that work well with mipmapping\&.
+.RE
+.RE
+.PP
+\fB\-c\fR, \fB\-\-crop\-alpha\-borders\fR \fI[THRESH]\fR
+.RS 4
+Trim transparent borders from sprites before packing\&. Optional threshold 0\-100%\&.
+.RE
+.PP
+\fB\-C\fR, \fB\-\-crop\-color\-borders\fR \fI[THRESH]\fR
+.RS 4
+Trim uniform\-color borders from sprites\&. Optional threshold 0\-100%\&.
+.RE
+.PP
 \fB\-n\fR, \fB\-\-native\-size\fR
-Do not round atlas dimensions up to powers of two.
-.TP
+.RS 4
+Do not round atlas dimensions to powers of two\&.
+.RE
+.PP
 \fB\-e\fR, \fB\-\-square\fR
-Force the atlas to be square.
-.TP
-\fB\-b\fR, \fB\-\-border\fR=\fIN\fR
-Add \fIN\fR pixels of transparent border around each source image (default: 0).
-.TP
-\fB\-\-mirror\-border\fR
-Instead of a blank border, mirror the edge pixels of each source image into
-the border region.
-.TP
-\fB\-p\fR, \fB\-\-photoshop\-halo\fR
-Apply a halo\-fix pass to correct the premultiplied\-alpha fringe that
-Photoshop adds to images exported with transparency.
-.TP
-\fB\-C\fR, \fB\-\-crop\-color\-borders\fR[=\fITHRESH\fR]
-Trim fully\-transparent (by color) borders before packing.
-Optional \fITHRESH\fR is a color\-difference tolerance in percent (0\(en100).
-.TP
-\fB\-c\fR, \fB\-\-crop\-alpha\-borders\fR[=\fITHRESH\fR]
-Trim transparent borders using the alpha channel.
-Optional \fITHRESH\fR is an alpha\-difference tolerance in percent (0\(en100).
-.TP
-\fB\-a\fR, \fB\-\-separate\-by\-alpha\fR
-Pack images that use the alpha channel separately from fully\-opaque images.
-.TP
+.RS 4
+Force the output atlas to be square\&.
+.RE
+.PP
 \fB\-R\fR, \fB\-\-use\-rotations\fR
-Allow source images to be rotated 90 degrees to improve packing efficiency.
-.TP
+.RS 4
+Allow 90\-degree rotation of sprites to improve packing density\&.
+.RE
+.PP
+\fB\-a\fR, \fB\-\-separate\-by\-alpha\fR
+.RS 4
+Pack sprites with and without alpha channel separately\&.
+.RE
+.PP
+\fB\-p\fR, \fB\-\-photoshop\-halo\fR
+.RS 4
+Fix premultiplied\-alpha halo artifacts from Photoshop exports\&.
+.RE
+.PP
+\fB\-D\fR, \fB\-\-debug\-borders\fR \fI[RGBA]\fR
+.RS 4
+Draw dotted debug borders around each packed sprite\&. Optional RGBA color as 32\-bit integer\&.
+.RE
+.PP
+\fB\-T\fR, \fB\-\-vertex\-trim\fR
+.RS 4
+Generate convex hull vertex data for each sprite\&. Supports sub\-options for atlas tiling, scaling, dilation, and index buffers\&.
+.RE
+.SH "OUTPUT OPTIONS"
+.PP
+\fB\-f\fR, \fB\-\-file\fR \fIFILE\fR
+.RS 4
+Write metadata to FILE instead of stdout\&.
+.RE
+.PP
+\fB\-r\fR, \fB\-\-relative\fR
+.RS 4
+Output coordinates in relative (0\&.0\-1\&.0) format instead of pixel coordinates\&.
+.RE
+.PP
+\fB\-O\fR, \fB\-\-output\-format\fR \fIFORMAT\fR
+.RS 4
+Output format for sprite metadata\&. Available formats:
+.PP
+text
+.RS 4
+Tab\-separated values (default)\&.
+.RE
+.PP
+json
+.RS 4
+JSON object with atlas info and sprites array\&.
+.RE
+.PP
+xml
+.RS 4
+XML document with sprite elements\&.
+.RE
+.PP
+csv
+.RS 4
+Comma\-separated values with header row\&.
+.RE
+.RE
+.PP
+\fB\-\-info\-header\fR \fITEMPLATE\fR
+.RS 4
+Custom header template, written once at the start of output\&. Supports
+%W
+(atlas width),
+%H
+(atlas height), and
+%N
+(sprite count)\&. Implies custom format mode\&.
+.RE
+.PP
+\fB\-\-info\-body\fR \fITEMPLATE\fR
+.RS 4
+Custom per\-sprite template\&. Uses the same format macros as
+\fB\-\-format\fR
+(%1$s
+through
+%26$f)\&. Implies custom format mode\&.
+.RE
+.PP
+\fB\-\-info\-footer\fR \fITEMPLATE\fR
+.RS 4
+Custom footer template\&. Same macro support as
+\fB\-\-info\-header\fR\&.
+.RE
+.PP
+\fB\-F\fR, \fB\-\-format\fR \fIFORMAT\fR
+.RS 4
+Legacy per\-sprite format string using printf\-style macros (see FORMAT MACROS section)\&. Can also be set via the
+\fBTEXPACK_FORMAT\fR
+environment variable\&.
+.RE
+.PP
+\fB\-E\fR, \fB\-\-output\-define\fR
+.RS 4
+Output C
+#define
+constants for each sprite\&.
+.RE
+.PP
+\fB\-B\fR, \fB\-\-bmf\fR
+.RS 4
+Export AngelCode BMFont \&.fnt file alongside the atlas\&.
+.RE
+.PP
 \fB\-S\fR, \fB\-\-scale\-font\-defs\fR
-When an AngelCode BMFont \fB.fnt\fR file accompanies a source image, rescale
-its glyph coordinates to match the packed atlas.
-.TP
-\fB\-T\fR, \fB\-\-vertex\-trim\fR[=\fIopts\fR]
-Generate a tight convex\-hull polygon for each image instead of a plain
-rectangle, useful for physics or vertex\-based sprite rendering.
-Sub\-options (passed as additional flag pairs after \fB\-T\fR):
-.RS
-.TP
-\fB\-ax\fR \fIN\fR
-Atlas tile count in X (default: 1).
-.TP
-\fB\-ay\fR \fIN\fR
-Atlas tile count in Y (default: 1).
-.TP
-\fB\-sx\fR \fIX\fR
-Scale factor applied to final X coordinates (default: 1.0).
-.TP
-\fB\-sy\fR \fIY\fR
-Scale factor applied to final Y coordinates (default: 1.0).
-.TP
-\fB\-bx\fR \fIX\fR
-Bias added to final X coordinates (default: 0.0).
-.TP
-\fB\-by\fR \fIY\fR
-Bias added to final Y coordinates (default: 0.0).
-.TP
-\fB\-h\fR \fIN\fR
-Maximum convex\-hull size before reduction (default: 50).
-.TP
-\fB\-sp\fR \fIN\fR
-Sub\-pixel division for hull generation (default: 16).
-.TP
-\fB\-d\fR \fIN\fR
-Number of dilation passes applied before hull computation (default: 0).
-.TP
-\fB\-i\fR \fIN…\fR
-Index buffer used to optimize vertex ordering.
+.RS 4
+Rescale AngelCode \&.fnt glyph coordinates to match atlas positions\&.
 .RE
-.TP
-\fB\-D\fR, \fB\-\-debug\-borders\fR[=\fIRGBA\fR]
-Paint border pixels a solid color for debugging.
-\fIRGBA\fR is a 32\-bit integer (default: 0x803C14DC).
-.TP
-\fB\-v\fR, \fB\-\-version\fR
-Print version and exit.
-.TP
+.SH "TOOLS"
+.PP
+\fBtexpack\fR
+includes built\-in texture generation tools, selectable via
+\fB\-\-tool\fR\&. The default tool is
+texture\-packer
+(normal atlas packing)\&.
+.SS "gen\-perlin"
+.PP
+Generates Perlin noise textures\&. Noise algorithm ported from Fabian Giesen\*(Aqs ktg library (public domain)\&.
+.HP \w'\fBtexpack\fR\ 'u
+\fBtexpack\fR \fB\-\-tool\fR\ gen\-perlin [\-W\ \fIwidth\fR] [\-H\ \fIheight\fR] [\-f\ \fIfrequency\fR] [\-o\ \fIoctaves\fR] [\-p\ \fIpersistence\fR] [\-s\ \fIseed\fR] [\-m\ perlin|value] [\-a] [\-n] \fIoutput\&.png\fR
+.PP
+\fB\-W\fR, \fB\-\-width\fR
+.RS 4
+Output width in pixels\&. Must be power of 2\&. Default: 256\&.
+.RE
+.PP
+\fB\-H\fR, \fB\-\-height\fR
+.RS 4
+Output height in pixels\&. Must be power of 2\&. Default: 256\&.
+.RE
+.PP
+\fB\-f\fR, \fB\-\-frequency\fR
+.RS 4
+Base frequency as power\-of\-2 exponent\&. A value of 4 produces a 16x16 grid\&. Default: 4\&.
+.RE
+.PP
+\fB\-o\fR, \fB\-\-octaves\fR
+.RS 4
+Number of noise octaves to layer\&. Default: 6\&.
+.RE
+.PP
+\fB\-p\fR, \fB\-\-persistence\fR
+.RS 4
+Amplitude scaling factor per octave\&. Default: 0\&.5\&.
+.RE
+.PP
+\fB\-s\fR, \fB\-\-seed\fR
+.RS 4
+Random seed for reproducible output\&. Default: 0\&.
+.RE
+.PP
+\fB\-m\fR, \fB\-\-mode\fR
+.RS 4
+Noise type:
+perlin
+(gradient noise, default) or
+value
+(value noise)\&.
+.RE
+.PP
+\fB\-a\fR, \fB\-\-abs\fR
+.RS 4
+Use absolute value of noise (produces ridged patterns)\&.
+.RE
+.PP
+\fB\-n\fR, \fB\-\-normalize\fR
+.RS 4
+Normalize output to full intensity range\&.
+.RE
+.SS "gen\-voronoi"
+.PP
+Generates Voronoi/cellular textures\&. Algorithm ported from Fabian Giesen\*(Aqs ktg library (public domain)\&.
+.HP \w'\fBtexpack\fR\ 'u
+\fBtexpack\fR \fB\-\-tool\fR\ gen\-voronoi [\-W\ \fIwidth\fR] [\-H\ \fIheight\fR] [\-n\ \fInum\-cells\fR] [\-d\ \fImin\-distance\fR] [\-m\ inner|outer] [\-s\ \fIseed\fR] [\-A\ \fIamplitude\fR] [\-i] \fIoutput\&.png\fR
+.PP
+\fB\-n\fR, \fB\-\-num\-cells\fR
+.RS 4
+Number of cell centers\&. Default: 32\&.
+.RE
+.PP
+\fB\-d\fR, \fB\-\-min\-distance\fR
+.RS 4
+Minimum distance between cell centers (0\-1)\&. Default: 0\&.1\&.
+.RE
+.PP
+\fB\-m\fR, \fB\-\-mode\fR
+.RS 4
+inner
+(distance to nearest center, default) or
+outer
+(distance to cell edge, Voronoi diagram)\&.
+.RE
+.PP
+\fB\-A\fR, \fB\-\-amplitude\fR
+.RS 4
+Distance amplitude scaling\&. Default: 1\&.0\&.
+.RE
+.PP
+\fB\-i\fR, \fB\-\-invert\fR
+.RS 4
+Invert the output (light cells become dark)\&.
+.RE
+.SH "FORMAT MACROS"
+.PP
+The
+\fB\-\-format\fR
+and
+\fB\-\-info\-body\fR
+options support printf\-style macros:
+.PP
+%1$s
+\- atlas filename
+.PP
+%2$s
+\- source image name
+.PP
+%3$s
+\- source image file path
+.PP
+%4$u
+\- rotation indicator (1 or 0)
+.PP
+%5$u
+\- image format (OpenGL enum)
+.PP
+%6$u
+\- bytes per pixel
+.PP
+%7$u
+\- sprite width (pixels)
+.PP
+%8$u
+\- sprite height (pixels)
+.PP
+%9$f
+\- sprite relative width
+.PP
+%10$f
+\- sprite relative height
+.PP
+%11$u
+\- left coordinate (pixels)
+.PP
+%12$u
+\- top coordinate (pixels)
+.PP
+%13$u
+\- right coordinate (pixels)
+.PP
+%14$u
+\- bottom coordinate (pixels)
+.PP
+%15$f
+\- left coordinate (relative)
+.PP
+%16$f
+\- top coordinate (relative)
+.PP
+%17$f
+\- right coordinate (relative)
+.PP
+%18$f
+\- bottom coordinate (relative)
+.PP
+%19$u
+\- left crop margin
+.PP
+%20$u
+\- right crop margin
+.PP
+%21$u
+\- top crop margin
+.PP
+%22$u
+\- bottom crop margin
+.PP
+%23$f
+\- left crop margin (relative)
+.PP
+%24$f
+\- right crop margin (relative)
+.PP
+%25$f
+\- top crop margin (relative)
+.PP
+%26$f
+\- bottom crop margin (relative)
+.PP
+The
+\fB\-\-info\-header\fR
+and
+\fB\-\-info\-footer\fR
+options support
+%W
+(atlas width),
+%H
+(atlas height), and
+%N
+(total sprite count)\&.
+.SH "EXAMPLES"
+.SS "Basic atlas packing"
+.PP
+Pack all images in a directory:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Pack from a file list:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-l filelist\&.txt \-o atlas\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Both produce atlas_0\&.png (and atlas_1\&.png, \&.\&.\&. if overflow)\&.
+.SS "Packing modes"
+.PP
+Width\-constrained (height grows to fit):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-W 2048\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Multi\-page with fixed maximum dimensions:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-W 1024 \-H 1024\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Scale all sprites to fit a single atlas:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-W 512 \-H 512 \-\-scale\-to\-fit\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Border modes"
+.PP
+Add 2\-pixel border with mirrored edges (prevents texture bleeding):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-b 2 \-\-texture\-border=mirror\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Blurred border for mipmap\-friendly transitions:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-b 2 \-\-texture\-border=blur\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Combine cropping with blurred border:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-c \-b 1 \-\-texture\-border=blur\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Algorithms and optimizations"
+.PP
+Auto\-select best algorithm (tries all, picks smallest):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-A 0\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+MaxRects with rotations and native (non\-power\-of\-2) sizes:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-A 4 \-R \-n\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Force square atlas:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-e\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Output formats"
+.PP
+JSON output:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-\-output\-format=json \-f atlas\&.json\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+XML output:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-\-output\-format=xml \-f atlas\&.xml\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+CSV output:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-\-output\-format=csv \-f atlas\&.csv\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Custom template (e\&.g\&. Lua table):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-f atlas\&.lua \e
+  \-\-info\-header=\*(Aqsprites = {\en\*(Aq \e
+  \-\-info\-body=\*(Aq  {name="%2$s", x=%11$u, y=%12$u, w=%7$u, h=%8$u},\en\*(Aq \e
+  \-\-info\-footer=\*(Aq}\en\*(Aq\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+C header defines:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-E\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Relative UV coordinates (text mode):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-r\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Font atlas"
+.PP
+Generate AngelCode BMFont atlas:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-l glyphs\&.lst \-o font \-B\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Rescale \&.fnt definitions to match atlas coordinates:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-l glyphs\&.lst \-o font \-S\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Debug and inspection"
+.PP
+Draw colored debug borders around each packed sprite:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-D\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Custom debug color (red):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-D 0xFF0000FF\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Procedural texture generation"
+.PP
+Generate a 512x512 Perlin noise texture:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-perlin \-W 512 \-H 512 noise\&.png\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+High\-frequency ridged noise with custom seed:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-perlin \-W 256 \-H 256 \-f 6 \-o 8 \-a \-s 42 ridged\&.png\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Value noise (smoother than Perlin):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-perlin \-W 256 \-H 256 \-m value smooth\&.png\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Generate Voronoi cells (distance to center):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-voronoi \-W 512 \-H 512 \-n 64 cells\&.png\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Voronoi edges (outer mode, inverted):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-voronoi \-W 256 \-H 256 \-n 32 \-m outer \-i edges\&.png\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Dense cells with minimum spacing:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-voronoi \-W 512 \-H 512 \-n 200 \-d 0\&.03 dense\&.png\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SS "Full workflow example"
+.PP
+Pack sprites with all common options:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \e
+  \-\-source\-dir=sprites/ \e
+  \-\-output=atlas \e
+  \-W 2048 \e
+  \-c \e
+  \-b 2 \-\-texture\-border=blur \e
+  \-R \e
+  \-\-output\-format=json \e
+  \-f atlas\&.json\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Generate a procedural texture, then pack it with other sprites:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-\-tool gen\-perlin \-W 256 \-H 256 sprites/background\&.png
+texpack \-\-tool gen\-voronoi \-W 128 \-H 128 \-n 16 sprites/pattern\&.png
+texpack \-s sprites/ \-o game_atlas \-\-output\-format=json \-f game\&.json\fR
+.fi
+.if n \{\
+.RE
+.\}
+.SH "STANDARD PARAMETERS"
+.PP
 \fB\-\-help\fR
-Print usage summary and exit.
-
-.SH FORMAT MACROS
-The data record written for each packed image is a line produced by a
-printf\-style format string.
-The string may contain literal text and any of the following positional macros:
-.PP
-.TS
-tab(|);
-l l.
-\fB%1$s\fR|atlas file name
-\fB%2$s\fR|source image name (base name)
-\fB%3$s\fR|source image file path
-\fB%4$u\fR|rotation flag (1 = rotated 90°, 0 = not rotated)
-\fB%5$u\fR|pixel format (OpenGL constant: 1=ALPHA, 2=LA, 3=RGB, 4=RGBA)
-\fB%6$u\fR|bytes per pixel
-\fB%7$u\fR|image absolute width in atlas (pixels)
-\fB%8$u\fR|image absolute height in atlas (pixels)
-\fB%9$f\fR|image relative width  (width / atlas_width)
-\fB%10$f\fR|image relative height (height / atlas_height)
-\fB%11$u\fR|left edge absolute coordinate in atlas (pixels)
-\fB%12$u\fR|top edge absolute coordinate in atlas (pixels)
-\fB%13$u\fR|right edge absolute coordinate in atlas (pixels)
-\fB%14$u\fR|bottom edge absolute coordinate in atlas (pixels)
-\fB%15$f\fR|left edge relative coordinate
-\fB%16$f\fR|top edge relative coordinate
-\fB%17$f\fR|right edge relative coordinate
-\fB%18$f\fR|bottom edge relative coordinate
-\fB%19$u\fR|left cropped margin (pixels stripped when \fB\-C\fR/\fB\-c\fR was used)
-\fB%20$u\fR|right cropped margin (pixels)
-\fB%21$u\fR|top cropped margin (pixels)
-\fB%22$u\fR|bottom cropped margin (pixels)
-\fB%23$f\fR|left cropped margin relative (margin / atlas_width)
-\fB%24$f\fR|right cropped margin relative
-\fB%25$f\fR|top cropped margin relative (margin / atlas_height)
-\fB%26$f\fR|bottom cropped margin relative
-.TE
-.PP
-The default format when running without \fB\-r\fR uses macros
-1\(en8, 11\(en14, 23\(en24 (tab\-separated).
-With \fB\-r\fR the format uses macros 1\(en6, 15\(en22, 25\(en26.
-
-.SH ENVIRONMENT
-.TP
-.B TEXPACK_FORMAT
-If set, overrides the default format string (equivalent to \fB\-F\fR).
-
-.SH EXAMPLES
-Auto-sized single atlas (smallest bin that fits all sprites):
-.PP
-.RS
-.nf
-texpack -s sprites/ -o atlas
-.fi
+.RS 4
+Display help information and exit\&.
 .RE
 .PP
-Single atlas with a fixed 2048-pixel width (height grows to fit):
-.PP
-.RS
-.nf
-texpack -s sprites/ -o atlas -W 2048
-.fi
+\fB\-v\fR, \fB\-\-version\fR
+.RS 4
+Display version information and exit\&.
 .RE
 .PP
-Multi-page packing into 1024x1024 pages:
-.PP
-.RS
-.nf
-texpack -s sprites/ -o atlas -W 1024 -H 1024
-.fi
+\fB\-q\fR, \fB\-\-quiet\fR
+.RS 4
+Suppress informational messages\&.
 .RE
+.SH "NOTES"
 .PP
-Scale all sprites to fit a single 512x512 atlas:
+All relative coordinates are normalized to the atlas dimensions:
+x_rel = x / atlas_width,
+y_rel = y / atlas_height\&.
 .PP
-.RS
-.nf
-texpack -s sprites/ -o atlas -W 512 -H 512 -X
-.fi
-.RE
+Right and bottom coordinates are exclusive:
+right = left + width,
+bottom = top + height\&.
 .PP
-Pack a file list, crop alpha borders, allow rotation, output relative coords:
+Procedural generators require power\-of\-2 dimensions for the noise algorithms to tile correctly\&.
+.SH "EXIT VALUES"
 .PP
-.RS
-.nf
-find sprites/ -iname '*.png' > list.txt
-texpack -l list.txt -o atlas -c -R -r
-.fi
-.RE
+\fBtexpack\fR
+returns 0 on success, non\-zero on error\&.
+.SH "SEE ALSO"
 .PP
-Full example — 2048-wide atlas, mirrored border, relative coords to file:
-.PP
-.RS
-.nf
-texpack -s sprites/ -o atlas -W 2048 -c -b 1 --mirror-border -R -r -f out.txt
-.fi
-.RE
-
-.SH NOTES
-All textures are output as PNG (24\-bit RGB or 32\-bit RGBA depending on
-whether any source image uses transparency).
-.PP
-\fBright \- left = width\fR\ \ and\ \ \fBbottom \- top = height\fR.
-
-.SH EXIT STATUS
-.TP
-.B 0
-Success.
-.TP
-.B 1
-Error (bad arguments, file not found, \fIetc.\fR).
-
-.SH SEE ALSO
-.BR fprintf (3)
+\fBfprintf\fR(3)\&.
