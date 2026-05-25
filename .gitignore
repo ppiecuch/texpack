@@ -9,3 +9,5 @@ Makefile*
 .dirstamp
 _stb_*.h
 */tests/output
+
+CLAUDE.md

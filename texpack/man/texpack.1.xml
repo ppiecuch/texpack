@@ -233,6 +233,30 @@
           buffers.</para>
         </listitem>
       </varlistentry>
+
+      <varlistentry>
+        <term><option>--debug-hull-outline</option>
+        <replaceable>[RGBA]</replaceable></term>
+        <listitem>
+          <para>Draw the convex hull outline on each packed sprite.
+          Optional RGBA color as a 32-bit integer in
+          <literal>0xAABBGGRR</literal> format (default: opaque green
+          <literal>0xFF00FF00</literal>). Automatically enables hull
+          computation without requiring <option>--vertex-trim</option>.</para>
+        </listitem>
+      </varlistentry>
+
+      <varlistentry>
+        <term><option>--debug-hull-triangulation</option>
+        <replaceable>[RGBA]</replaceable></term>
+        <listitem>
+          <para>Draw the fan triangulation of the convex hull on each packed
+          sprite. Optional RGBA color as a 32-bit integer in
+          <literal>0xAABBGGRR</literal> format (default: opaque yellow
+          <literal>0xFF00FFFF</literal>). Automatically enables hull
+          computation without requiring <option>--vertex-trim</option>.</para>
+        </listitem>
+      </varlistentry>
     </variablelist>
   </refsect1>
 
@@ -601,6 +625,15 @@
 
       <para>Custom debug color (red):</para>
       <literallayout><command>texpack -s sprites/ -o atlas -D 0xFF0000FF</command></literallayout>
+
+      <para>Draw hull outline overlay (requires hull data):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas --debug-hull-outline</command></literallayout>
+
+      <para>Draw hull triangulation with custom color (blue):</para>
+      <literallayout><command>texpack -s sprites/ -o atlas --debug-hull-triangulation 0xFFFF0000</command></literallayout>
+
+      <para>Both outline and triangulation together:</para>
+      <literallayout><command>texpack -s sprites/ -o atlas --debug-hull-outline --debug-hull-triangulation</command></literallayout>
     </refsect2>
 
     <refsect2>

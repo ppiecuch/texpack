@@ -201,8 +201,59 @@ HullMesh compute_hull_mesh(const Stb::ImagePtr &img, const HullMeshOpt &opt)
 }
 
 // ============================================================================
-// Inline doctests
+// Debug drawing helpers
 // ============================================================================
+
+// Bresenham line — clips to image bounds, writes color to every pixel on line.
+static void draw_line_on(const Stb::ImagePtr &img,
+                         int x0, int y0, int x1, int y1, uint32_t color)
+{
+    const int W = img->width(), H = img->height();
+    int dx =  abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    for (;;) {
+        if (x0 >= 0 && y0 >= 0 && x0 < W && y0 < H)
+            img->pixel((uint)x0, (uint)y0, color);
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void draw_hull_outline(const Stb::ImagePtr &img, const HullMesh &hm,
+                       int ox, int oy, int w, int h, uint32_t color)
+{
+    const int n = hm.vert_count();
+    if (n < 3) return;
+    for (int i = 0; i < n; ++i) {
+        int j = (i + 1) % n;
+        int x0 = ox + (int)(hm.verts[i].u * (float)(w - 1) + 0.5f);
+        int y0 = oy + (int)(hm.verts[i].v * (float)(h - 1) + 0.5f);
+        int x1 = ox + (int)(hm.verts[j].u * (float)(w - 1) + 0.5f);
+        int y1 = oy + (int)(hm.verts[j].v * (float)(h - 1) + 0.5f);
+        draw_line_on(img, x0, y0, x1, y1, color);
+    }
+}
+
+void draw_hull_triangulation(const Stb::ImagePtr &img, const HullMesh &hm,
+                              int ox, int oy, int w, int h, uint32_t color)
+{
+    if (hm.indices.empty()) return;
+    auto px = [&](const HullVert &v) -> int { return ox + (int)(v.u * (float)(w - 1) + 0.5f); };
+    auto py = [&](const HullVert &v) -> int { return oy + (int)(v.v * (float)(h - 1) + 0.5f); };
+    for (int t = 0; t < hm.tri_count(); ++t) {
+        const HullVert &a = hm.verts[hm.indices[t * 3 + 0]];
+        const HullVert &b = hm.verts[hm.indices[t * 3 + 1]];
+        const HullVert &c = hm.verts[hm.indices[t * 3 + 2]];
+        draw_line_on(img, px(a), py(a), px(b), py(b), color);
+        draw_line_on(img, px(b), py(b), px(c), py(c), color);
+        draw_line_on(img, px(c), py(c), px(a), py(a), color);
+    }
+}
+
+
 #ifndef DOCTEST_CONFIG_DISABLE
 #include "doctest/doctest.h"
 
@@ -604,6 +655,61 @@ TEST_CASE("compute_hull_mesh: indices form valid fan (pivot always 0)") {
     int tri_cnt = hm.tri_count();
     for (int t = 0; t < tri_cnt; ++t)
         CHECK(hm.indices[t * 3] == 0);
+}
+
+TEST_CASE("draw_hull_outline: paints pixels on atlas image without crash") {
+    // Build a known hull: 4-vert square [0,0]-[1,1]
+    HullMesh hm;
+    hm.verts = {{0.f,0.f},{1.f,0.f},{1.f,1.f},{0.f,1.f}};
+    hm.indices = fan_triangulate(4);
+
+    auto img = Stb::Image::createNew(64, 64, Stb::Image::RGBA);
+    memset(img->data(), 0, 64 * 64 * 4);
+
+    // Should not crash and should paint at least the corners
+    draw_hull_outline(img, hm, 0, 0, 64, 64, 0xFF00FF00u);
+    // Corner (0,0) should be painted green
+    CHECK(img->pixel(0, 0) == 0xFF00FF00u);
+    // Corner (63,0) should be painted
+    CHECK(img->pixel(63, 0) == 0xFF00FF00u);
+}
+
+TEST_CASE("draw_hull_triangulation: paints pixels on atlas image without crash") {
+    HullMesh hm;
+    hm.verts = {{0.f,0.f},{1.f,0.f},{1.f,1.f},{0.f,1.f}};
+    hm.indices = fan_triangulate(4);
+
+    auto img = Stb::Image::createNew(64, 64, Stb::Image::RGBA);
+    memset(img->data(), 0, 64 * 64 * 4);
+
+    draw_hull_triangulation(img, hm, 0, 0, 64, 64, 0xFF00FFFFu);
+    // Diagonal from (0,0) to (63,63) should be painted yellow
+    CHECK(img->pixel(0, 0) == 0xFF00FFFFu);
+    CHECK(img->pixel(63, 63) == 0xFF00FFFFu);
+}
+
+TEST_CASE("draw_hull_outline: offset (ox,oy) shifts all drawn pixels") {
+    HullMesh hm;
+    hm.verts = {{0.f,0.f},{1.f,0.f},{1.f,1.f},{0.f,1.f}};
+    hm.indices = fan_triangulate(4);
+
+    auto img = Stb::Image::createNew(128, 128, Stb::Image::RGBA);
+    memset(img->data(), 0, 128 * 128 * 4);
+
+    // Draw at offset (32, 32) covering 64x64
+    draw_hull_outline(img, hm, 32, 32, 64, 64, 0xFF0000FFu);
+    // Top-left corner of the hull should be at (32,32)
+    CHECK(img->pixel(32, 32) == 0xFF0000FFu);
+    // Pixel at (0,0) should be untouched
+    CHECK(img->pixel(0, 0) == 0u);
+}
+
+TEST_CASE("draw_hull_outline: empty hull does nothing") {
+    HullMesh hm; // empty
+    auto img = Stb::Image::createNew(32, 32, Stb::Image::RGBA);
+    memset(img->data(), 0, 32 * 32 * 4);
+    draw_hull_outline(img, hm, 0, 0, 32, 32, 0xFFFFFFFFu);
+    CHECK(img->pixel(0, 0) == 0u); // untouched
 }
 
 #endif // !DOCTEST_CONFIG_DISABLE

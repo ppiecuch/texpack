@@ -40,3 +40,12 @@ HullMesh compute_hull_mesh(const Stb::ImagePtr &img, const HullMeshOpt &opt = Hu
 // Build fan triangulation indices for a polygon of vertex_count vertices.
 // Result has 3*(vertex_count-2) entries.
 std::vector<int> fan_triangulate(int vertex_count);
+
+// Draw hull polygon outline on img at atlas position (ox,oy) covering w×h pixels.
+// Hull UV coords [0..1] are mapped to that rectangle.
+void draw_hull_outline(const Stb::ImagePtr &img, const HullMesh &hm,
+                       int ox, int oy, int w, int h, uint32_t color);
+
+// Draw fan triangulation edges on img at atlas position (ox,oy) covering w×h pixels.
+void draw_hull_triangulation(const Stb::ImagePtr &img, const HullMesh &hm,
+                              int ox, int oy, int w, int h, uint32_t color);

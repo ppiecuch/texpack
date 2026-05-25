@@ -4,7 +4,7 @@
 // Format: MAJOR.MINOR.PATCH
 #define TEXPACK_VERSION_MAJOR 0
 #define TEXPACK_VERSION_MINOR 9
-#define TEXPACK_VERSION_PATCH 17
+#define TEXPACK_VERSION_PATCH 19
 
 // Cat file format revision — increment when the .cat layout changes.
 // Readers can reject or adapt to unknown format versions.

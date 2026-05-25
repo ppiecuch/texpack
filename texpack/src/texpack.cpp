@@ -102,6 +102,8 @@ static const struct option prg_options[] = {
 	{ "crop-alpha-borders", optional_argument, 0, 'c' },
 	{ "vertex-trim", optional_argument, 0, 'T' },
 	{ "debug-borders", optional_argument, 0, 'D' },
+	{ "debug-hull-outline", optional_argument, 0, 1004 },
+	{ "debug-hull-triangulation", optional_argument, 0, 1005 },
 	{ "quiet", 0, 0, 'q' },
 	{ "scale-to-fit", 0, 0, 'X' },
 	{ "output-format", required_argument, 0, 'O' },
@@ -127,6 +129,10 @@ static int algo = 1;
 static int border = 0; // total border including mirror
 static bool debug_borders = false;
 static int debug_border_color = 0x803C14DC;
+static bool debug_hull_outline = false;
+static uint32_t debug_hull_outline_color = 0xFF00FF00;      // opaque green  (0xAABBGGRR)
+static bool debug_hull_triangulation = false;
+static uint32_t debug_hull_triangulation_color = 0xFF00FFFF; // opaque yellow (0xAABBGGRR)
 enum TextureBorderMode { BORDER_EMPTY = 0, BORDER_MIRROR, BORDER_BLUR };
 static TextureBorderMode texture_border_mode = BORDER_EMPTY;
 static bool convert_size = true;
@@ -371,6 +377,16 @@ int main(int argc, char *argv[]) {
 				info_footer = x_optarg;
 				if (output_format == FMT_TEXT) output_format = FMT_CUSTOM;
 				break;
+			case 1004:
+				debug_hull_outline = true;
+				if (x_optarg)
+				  debug_hull_outline_color = (uint32_t)strtoul(x_optarg, nullptr, 0);
+				break;
+			case 1005:
+				debug_hull_triangulation = true;
+				if (x_optarg)
+				  debug_hull_triangulation_color = (uint32_t)strtoul(x_optarg, nullptr, 0);
+				break;
 			case 'D':
 				debug_borders = true;
 				if (x_optarg)
@@ -539,8 +555,8 @@ int main(int argc, char *argv[]) {
 	IImageList images( loadImages( files_list ) );
 	IImageList images_alpha;
 
-	// Compute convex hull mesh for each image when --vertex-trim is active
-	if (vertex_trim) {
+	// Compute convex hull mesh when --vertex-trim or any debug-hull flag is active
+	if (vertex_trim || debug_hull_outline || debug_hull_triangulation) {
 		poly_mesh_opt.threshold    = (int)vertex_trimmer_default_opt.treshold;
 		poly_mesh_opt.vertex_count = (int)vertex_trimmer_default_opt.vertex_count;
 		poly_mesh_opt.max_hull_size= (int)vertex_trimmer_default_opt.max_hull_size;
@@ -1243,6 +1259,17 @@ void putImagesToForm(const Stb::ImagePtr &form, const IArrayRects &rects ) {
 		  form->pixel(x1, y2, debug_border_color);
 		  form->pixel(x2, y2, debug_border_color);
 		}
+		// draw hull debug overlays on the atlas:
+		if ((debug_hull_outline || debug_hull_triangulation) && !image->hull_mesh.empty()) {
+		  const int ox = rect.x + x_border;
+		  const int oy = rect.y + y_border;
+		  const int dw = rect.w - 2 * x_border;
+		  const int dh = rect.h - 2 * y_border;
+		  if (debug_hull_outline)
+		    draw_hull_outline(form, image->hull_mesh, ox, oy, dw, dh, debug_hull_outline_color);
+		  if (debug_hull_triangulation)
+		    draw_hull_triangulation(form, image->hull_mesh, ox, oy, dw, dh, debug_hull_triangulation_color);
+		}
 		// check optionally for font description file:
 		if (scale_font_defs) {
 		  try {
@@ -1422,7 +1449,11 @@ void help(void) {
 	cout<<"   \t--info-body=TMPL       custom per-sprite template (uses format macros)\n";
 	cout<<"   \t--info-footer=TMPL     custom footer template\n";
 	cout<<" -E\t--output-define        output #define list with image names\n";
-	cout<<" -D\t--debug-borders[=RGBA] mark border pixels for debug purposes\n";
+	cout<<" -D\t--debug-borders[=RGBA]          mark border pixels for debug purposes\n";
+	cout<<"   \t--debug-hull-outline[=COLOR]    draw hull polygon edges on atlas (default color: 0xFF00FF00 green)\n";
+	cout<<"   \t--debug-hull-triangulation[=COLOR] draw fan triangle edges on atlas (default color: 0xFF00FFFF yellow)\n";
+	cout<<"   \t                                COLOR is a packed 0xAABBGGRR uint32 value\n";
+	cout<<"   \t                                Both flags auto-enable hull computation (no need for --vertex-trim)\n";
 	cout<<"   \t                       optionally specify color for border pixels (as 32 bit integer)\n";
 	cout<<" -b\t--border=NUMBER	   border size around each source images\n";
 	cout<<" -G\t--texture-border=MODE  border fill mode: empty (default), mirror, blur\n";

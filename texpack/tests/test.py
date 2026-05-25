@@ -320,9 +320,43 @@ def variant_hull_trim():
     return ok
 
 
-# ---------------------------------------------------------------------------
-# Parser round-trip test main template
-# ---------------------------------------------------------------------------
+def variant_debug_hull():
+    """Pack a small set of sprites with --debug-hull-outline and
+    --debug-hull-triangulation; verify the atlas is produced and the cat
+    file contains hull H; lines (hull computation is auto-enabled).
+    """
+    sprites = sorted(DATA_DIR.glob("*.png"))[:6]
+    if not sprites:
+        print("  FAIL: no sprites found in data/")
+        return False
+
+    ok = run("debug_hull", sprites, algo=None,
+             extra_args=["--debug-hull-outline", "--debug-hull-triangulation"],
+             expected_atlas_count=1)
+    if not ok:
+        return False
+
+    cat = OUT_DIR / "debug_hull" / "atlas_0.cat"
+    if not cat.exists():
+        print(f"  FAIL: cat file not found: {cat}")
+        return False
+
+    hull_lines = sum(1 for line in cat.read_text().splitlines()
+                     if line.startswith("H;"))
+    print(f"  debug hull: {hull_lines} hull lines in cat")
+    if hull_lines == 0:
+        print("  FAIL: no H; lines — hull was not computed")
+        return False
+
+    atlas = OUT_DIR / "debug_hull" / "atlas_0.png"
+    if not atlas.exists():
+        print(f"  FAIL: atlas image not found: {atlas}")
+        return False
+
+    return True
+
+
+
 _PARSER_TEST_MAIN = r"""
 #include <cstdio>
 #include <cstdlib>
@@ -450,7 +484,7 @@ def main():
     MODE_VARIANTS = ["single_page", "constrained_w", "constrained_h",
                      "multi_page", "scale_to_fit", "pow2"]
     TOOL_VARIANTS = ["blur_border", "json_output", "gen_perlin", "gen_voronoi",
-                     "hull_trim", "parser_roundtrip"]
+                     "hull_trim", "debug_hull", "parser_roundtrip"]
 
     if "all" in args:
         args = list(VARIANT_SIZES.keys()) + ["rand", "full", "algo"] + MODE_VARIANTS + TOOL_VARIANTS
@@ -487,12 +521,14 @@ def main():
             results[arg] = variant_gen_voronoi()
         elif arg == "hull_trim":
             results[arg] = variant_hull_trim()
+        elif arg == "debug_hull":
+            results[arg] = variant_debug_hull()
         elif arg == "parser_roundtrip":
             results[arg] = variant_parser_roundtrip()
         else:
             valid = ("1 2 3 4 5 rand full algo single_page constrained_w constrained_h "
                      "multi_page scale_to_fit pow2 blur_border json_output gen_perlin "
-                     "gen_voronoi hull_trim parser_roundtrip all")
+                     "gen_voronoi hull_trim debug_hull parser_roundtrip all")
             print(f"Unknown variant: {arg}  (valid: {valid})")
 
     failed = [k for k, v in results.items() if not v]

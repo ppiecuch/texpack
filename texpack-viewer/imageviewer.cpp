@@ -1,6 +1,7 @@
 #include "imageviewer.h"
 #include "pixelwidget.h"
 #include "iconsview.h"
+#include "hullpreviewdialog.h"
 
 #include <QDebug>
 #include <QGuiApplication>
@@ -16,6 +17,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QVBoxLayout>
+#include <QPushButton>
 #include <QFileDialog>
 #include <QSettings>
 #include <QTimer>
@@ -132,10 +134,10 @@ ImageViewer::ImageViewer(QWidget *parent, bool opaque, bool alpha)
     pixelLabel->hide();
 
     // Cat table columns
-    catTable->setColumnCount(8);
+    catTable->setColumnCount(9);
     catTable->setHorizontalHeaderLabels(
         QStringList() << "Idx" << "Name" << "Tex" << "Left" << "Top"
-                      << "Right" << "Bottom" << "WxH");
+                      << "Right" << "Bottom" << "WxH" << "Hull");
     catTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     catTable->horizontalHeader()->setStretchLastSection(true);
     catTable->verticalHeader()->hide();
@@ -262,9 +264,6 @@ void ImageViewer::loadCat(const QString &catPath)
             int c; while ((c = fgetc(f)) != '\n' && c != EOF) {}
         }
     }
-
-        m_catEntries.append(e);
-    }
     fclose(f);
 
     populateCatTable();
@@ -310,6 +309,23 @@ void ImageViewer::populateCatTable()
         catTable->setItem(i, 6, new QTableWidgetItem(QString::number(e.bottom)));
         catTable->setItem(i, 7, new QTableWidgetItem(
             QString("%1x%2").arg(e.right - e.left).arg(e.bottom - e.top)));
+        // Hull column: small button for sprites with hull data, dash otherwise
+        if (e.has_hull) {
+            auto *btn = new QPushButton(
+                QString("⬡ %1 pts").arg(e.hull_verts.size()), catTable);
+            btn->setFlat(true);
+            btn->setStyleSheet("font-size:10px; padding:1px 4px;");
+            btn->setToolTip("Click to view hull polygon and UV coordinates");
+            connect(btn, &QPushButton::clicked, this, [this, i]() {
+                const CatEntry &entry = m_catEntries[i];
+                auto *dlg = new HullPreviewDialog(entry, m_image, this);
+                dlg->setAttribute(Qt::WA_DeleteOnClose);
+                dlg->show();
+            });
+            catTable->setCellWidget(i, 8, btn);
+        } else {
+            catTable->setItem(i, 8, new QTableWidgetItem("—"));
+        }
     }
     populateIconsView();
 }

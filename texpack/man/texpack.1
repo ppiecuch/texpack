@@ -2,12 +2,12 @@
 .\"     Title: texpack
 .\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
 .\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
-.\"      Date: 05/24/2026
+.\"      Date: 05/25/2026
 .\"    Manual: Developer tools
 .\"    Source: Developer tools
 .\"  Language: English
 .\"
-.TH "TEXPACK" "1" "05/24/2026" "Developer tools" "Developer tools"
+.TH "TEXPACK" "1" "05/25/2026" "Developer tools" "Developer tools"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -161,6 +161,24 @@ Draw dotted debug borders around each packed sprite\&. Optional RGBA color as 32
 \fB\-T\fR, \fB\-\-vertex\-trim\fR
 .RS 4
 Generate convex hull vertex data for each sprite\&. Supports sub\-options for atlas tiling, scaling, dilation, and index buffers\&.
+.RE
+.PP
+\fB\-\-debug\-hull\-outline\fR \fI[RGBA]\fR
+.RS 4
+Draw the convex hull outline on each packed sprite\&. Optional RGBA color as a 32\-bit integer in
+0xAABBGGRR
+format (default: opaque green
+0xFF00FF00)\&. Automatically enables hull computation without requiring
+\fB\-\-vertex\-trim\fR\&.
+.RE
+.PP
+\fB\-\-debug\-hull\-triangulation\fR \fI[RGBA]\fR
+.RS 4
+Draw the fan triangulation of the convex hull on each packed sprite\&. Optional RGBA color as a 32\-bit integer in
+0xAABBGGRR
+format (default: opaque yellow
+0xFF00FFFF)\&. Automatically enables hull computation without requiring
+\fB\-\-vertex\-trim\fR\&.
 .RE
 .SH "OUTPUT OPTIONS"
 .PP
@@ -700,6 +718,42 @@ Custom debug color (red):
 .\}
 .nf
 \fBtexpack \-s sprites/ \-o atlas \-D 0xFF0000FF\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Draw hull outline overlay (requires hull data):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-\-debug\-hull\-outline\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Draw hull triangulation with custom color (blue):
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-\-debug\-hull\-triangulation 0xFFFF0000\fR
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+Both outline and triangulation together:
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+\fBtexpack \-s sprites/ \-o atlas \-\-debug\-hull\-outline \-\-debug\-hull\-triangulation\fR
 .fi
 .if n \{\
 .RE
