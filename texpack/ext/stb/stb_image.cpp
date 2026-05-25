@@ -513,47 +513,32 @@ Stb::ImagePtr Stb::Image::remove_channels(bool keepCh0, bool keepCh1, bool keepC
   if (srcChannels == destChannels) return clone(); // same
 
 
-  uint nPixels = m_Width * m_Height;
-  const uint bpc = bytesPerPixel();
+  const uint nPixels = (uint)(m_Width * m_Height);
 
   ubyte *newPixels = new ubyte[nPixels * destChannels];
 
-  if (bpc == 1) {
-    ubyte *src = (ubyte *) m_Data;
-    ubyte *dst = (ubyte *) newPixels;
-    do {
+  // Fix: m_Format encodes the channel count (1-4), NOT bytes per channel.
+  // All image data loaded/created by this library is always 8-bit per channel
+  // (ubyte), so always iterate with ubyte* striding by srcChannels bytes.
+  // The old bpc==1/2/else dispatch was wrong: for RGBA (bpc=4) it cast to
+  // uint* and strided 16 bytes/pixel instead of 4, causing heap corruption.
+  {
+    const ubyte *src = (const ubyte *)m_Data;
+    ubyte       *dst = newPixels;
+    for (uint i = 0; i < nPixels; ++i, src += srcChannels) {
       if (keepCh0) *dst++ = src[0];
       if (keepCh1) *dst++ = src[1];
       if (keepCh2) *dst++ = src[2];
       if (keepCh3) *dst++ = src[3];
-      src += srcChannels;
-    } while (--nPixels);
-  } else if (bpc == 2) {
-    ushort *src = (ushort *) m_Data;
-    ushort *dst = (ushort *) newPixels;
-    do {
-      if (keepCh0) *dst++ = src[0];
-      if (keepCh1) *dst++ = src[1];
-      if (keepCh2) *dst++ = src[2];
-      if (keepCh3) *dst++ = src[3];
-      src += srcChannels;
-    } while (--nPixels);
-  } else {
-    uint *src = (uint *) m_Data;
-    uint *dst = (uint *) newPixels;
-    do {
-      if (keepCh0) *dst++ = src[0];
-      if (keepCh1) *dst++ = src[1];
-      if (keepCh2) *dst++ = src[2];
-      if (keepCh3) *dst++ = src[3];
-      src += srcChannels;
-    } while (--nPixels);
+    }
   }
 
-  image->m_Data = newPixels;
-  image->m_Width = m_Width;
+  image->m_Data   = newPixels;
+  image->m_Width  = m_Width;
   image->m_Height = m_Height;
-  image->m_Format = (Stb::Image::Format)(destChannels - srcChannels);
+  // Fix: result format is destChannels, not (destChannels - srcChannels).
+  // The subtraction produced 0 or negative values (e.g. RGBA->ALPHA: 1-4=-3).
+  image->m_Format = (Stb::Image::Format)(destChannels);
   return image;
 }
 //-----------------------------------------------------------------------------

@@ -5,6 +5,9 @@
 #include <cstring>
 #include <vector>
 
+// Hull vertex in atlas UV space [0..1].
+struct HullVert { float u, v; };
+
 struct SpriteEntry {
     unsigned    index;
     char        holder[256];
@@ -19,35 +22,62 @@ struct SpriteEntry {
     int         cl, cr, ct, cb;
     float       cl_r, cr_r, ct_r, cb_r;
     float       left_r, top_r, right_r, bottom_r;
+    // Optional hull polygon (empty when hull was not computed).
+    std::vector<HullVert> hull;
 };
 
-static int parse_entry(FILE *f, SpriteEntry &e) {
-    return fscanf(f,
-        "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
-        "%u;%u;%u;%u;%u;%u;"
-        "%f;%f;"
-        "%d;%d;%d;%d;"
-        "%f;%f;%f;%f;"
-        "%f;%f;%f;%f;",
-        &e.index, e.holder, e.texname, e.texpath,
-        &e.rotated, &e.format, &e.bpp,
-        &e.left, &e.top, &e.right, &e.bottom,
-        &e.w, &e.h,
-        &e.width_r, &e.height_r,
-        &e.cl, &e.cr, &e.ct, &e.cb,
-        &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
-        &e.left_r, &e.top_r, &e.right_r, &e.bottom_r) == 27;
+// Skip to end of line (inclusive of newline character).
+static void skip_line(FILE *f) {
+    int c; while ((c = fgetc(f)) != '\n' && c != EOF) {}
 }
 
 std::vector<SpriteEntry> load_cat(const char *path) {
     std::vector<SpriteEntry> entries;
     FILE *f = fopen(path, "r");
     if (!f) return entries;
-    SpriteEntry e;
-    while (!feof(f)) {
-        memset(&e, 0, sizeof(e));
-        if (parse_entry(f, e))
+
+    char tag = 0;
+    while (fscanf(f, "%c;", &tag) == 1) {
+        if (tag == 'I') {
+            SpriteEntry e;
+            memset(&e, 0, sizeof(e));
+            int n = fscanf(f,
+                "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
+                "%u;%u;%u;%u;%u;%u;"
+                "%f;%f;"
+                "%d;%d;%d;%d;"
+                "%f;%f;%f;%f;"
+                "%f;%f;%f;%f",
+                &e.index, e.holder, e.texname, e.texpath,
+                &e.rotated, &e.format, &e.bpp,
+                &e.left, &e.top, &e.right, &e.bottom,
+                &e.w, &e.h,
+                &e.width_r, &e.height_r,
+                &e.cl, &e.cr, &e.ct, &e.cb,
+                &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
+                &e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
+            skip_line(f);
+            if (n != 27) continue;
+
+            // Peek for an optional H (hull) line immediately following.
+            int peek = fgetc(f);
+            if (peek == 'H') {
+                int hull_n = 0;
+                if (fscanf(f, ";%d", &hull_n) == 1 && hull_n >= 3 && hull_n <= 8) {
+                    for (int i = 0; i < hull_n; ++i) {
+                        HullVert v = {0.f, 0.f};
+                        if (fscanf(f, ";%f;%f", &v.u, &v.v) == 2)
+                            e.hull.push_back(v);
+                    }
+                }
+                skip_line(f);
+            } else if (peek != EOF) {
+                ungetc(peek, f);
+            }
             entries.push_back(e);
+        } else {
+            skip_line(f);  // skip unknown / comment lines
+        }
     }
     fclose(f);
     return entries;

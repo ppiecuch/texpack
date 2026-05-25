@@ -21,6 +21,7 @@
 
 #include <string>
 #include "stb/stb_image++.h"
+#include "hull_mesh.h"
 
 /**
  * @author Sergey Belyashov
@@ -39,6 +40,7 @@ class IImage {
 		unsigned format, bpp;
 		bool alpha;
 		bool full_id;		     // id for the image should be created from path+filename
+		HullMesh hull_mesh;          // convex hull + triangulation (populated when --vertex-trim is active)
 
 		IImage ( const std::string &file_name,
 			 bool cropColor, uint cropColorThreshold, bool cropAlpha, uint cropAlphaThreshold,

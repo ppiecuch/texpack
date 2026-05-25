@@ -6,21 +6,24 @@ Usage:
     python test.py [variant ...]
 
 Variants:
-    1-5           fixed sizes: 5, 15, 30, 50, 80 sprites
-    rand          random subset (20 sprites, reproducible seed)
-    full          all sprites in data/
-    algo          one variant per algorithm (1-4) using all sprites
-    single_page   default mode — no -W/-H, expects exactly 1 atlas
-    constrained_w -W 2048 only, single-page, expects 1 atlas
-    constrained_h -H 2048 only, single-page, expects 1 atlas
-    multi_page    -W 256 -H 256, small bin, expects > 1 atlas
-    scale_to_fit  -W 512 -H 512 --scale-to-fit, expects 1 atlas
-    pow2          power-of-two dimensions (no -n), single-page
-    blur_border   pack with -b 2 --texture-border=blur
-    json_output   pack with --output-format=json
-    gen_perlin    generate 128x128 Perlin noise texture
-    gen_voronoi   generate 128x128 Voronoi texture
-    all           run every variant above
+    1-5             fixed sizes: 5, 15, 30, 50, 80 sprites
+    rand            random subset (20 sprites, reproducible seed)
+    full            all sprites in data/
+    algo            one variant per algorithm (1-4) using all sprites
+    single_page     default mode — no -W/-H, expects exactly 1 atlas
+    constrained_w   -W 2048 only, single-page, expects 1 atlas
+    constrained_h   -H 2048 only, single-page, expects 1 atlas
+    multi_page      -W 256 -H 256, small bin, expects > 1 atlas
+    scale_to_fit    -W 512 -H 512 --scale-to-fit, expects 1 atlas
+    pow2            power-of-two dimensions (no -n), single-page
+    blur_border     pack with -b 2 --texture-border=blur
+    json_output     pack with --output-format=json
+    gen_perlin      generate 128x128 Perlin noise texture
+    gen_voronoi     generate 128x128 Voronoi texture
+    hull_trim       pack all sprites with --vertex-trim; output atlas+cat with hull data
+                    for use in texpack-viewer hull overlay visualisation
+    parser_roundtrip  pack sprites, compile the generated _parser.cpp, run it against
+                    the .cat file and verify all entries load correctly
 
 Output goes to tests/output/<variant>/.
 
@@ -36,8 +39,9 @@ from __future__ import annotations
 import os
 import sys
 import random
-import subprocess
 import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -278,6 +282,163 @@ def variant_gen_voronoi():
                     "voronoi.png")
 
 
+def variant_hull_trim():
+    """Pack all sprites with --vertex-trim.
+
+    Produces output/hull_trim/atlas_0.png and atlas_0.cat where every sprite
+    line has an appended hull polygon:   N;u0;v0;u1;v1;...;uN-1;vN-1;
+    Load atlas_0.cat + atlas_0.png in texpack-viewer to see the hull overlay.
+    """
+    sprites = all_sprites()
+    ok = run("hull_trim", sprites, algo=None,
+             extra_args=["--vertex-trim"],
+             expected_atlas_count=1)
+    if ok:
+        cat = OUT_DIR / "hull_trim" / "atlas_0.cat"
+        if cat.exists():
+            hull_lines = 0
+            no_hull_lines = 0
+            with cat.open() as f:
+                for line in f:
+                    line = line.rstrip('\n')
+                    if line.startswith('H;'):
+                        parts = line.split(';')
+                        n = int(parts[1]) if len(parts) > 1 else 0
+                        if n >= 3:
+                            hull_lines += 1
+                        else:
+                            no_hull_lines += 1
+                    elif line.startswith('I;'):
+                        no_hull_lines += 1  # will be adjusted when hull line follows
+            print(f"  hull data: {hull_lines} sprites with hull, {no_hull_lines} without")
+            if hull_lines == 0:
+                print("  FAIL: no hull data found in cat file")
+                return False
+        else:
+            print(f"  FAIL: cat file not found at {cat}")
+            return False
+    return ok
+
+
+# ---------------------------------------------------------------------------
+# Parser round-trip test main template
+# ---------------------------------------------------------------------------
+_PARSER_TEST_MAIN = r"""
+#include <cstdio>
+#include <cstdlib>
+#include "atlas_0_parser.cpp"
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        fprintf(stderr, "usage: parser_test <atlas.cat>\n");
+        return 1;
+    }
+    auto entries = load_cat(argv[1]);
+    if (entries.empty()) {
+        fprintf(stderr, "load_cat returned 0 entries\n");
+        return 1;
+    }
+    int hull_count = 0;
+    for (const auto& e : entries) {
+        if (!e.hull.empty())
+            ++hull_count;
+        /* print: index;texname;hull_vertex_count */
+        printf("%u;%s;%d\n", e.index, e.texname, (int)e.hull.size());
+    }
+    fprintf(stderr, "entries=%d hull_sprites=%d\n", (int)entries.size(), hull_count);
+    return 0;
+}
+"""
+
+
+def variant_parser_roundtrip():
+    """Compile the generated _parser.cpp and verify it reads the cat file.
+
+    Steps:
+      1. Pack a small set of sprites with --vertex-trim to get atlas_0.cat
+         and atlas_0_parser.cpp in output/parser_roundtrip/.
+      2. Write a small main.cpp harness.
+      3. Compile main.cpp + atlas_0_parser.cpp with clang++.
+      4. Run the resulting binary against atlas_0.cat.
+      5. Verify: entry count > 0, at least one sprite has hull data.
+    """
+    out_dir = OUT_DIR / "parser_roundtrip"
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Step 1 – pack sprites and generate parser
+    sprites = sorted(DATA_DIR.glob("*.png"))[:8]
+    if not sprites:
+        print("  FAIL: no sprites found in data/")
+        return False
+
+    ok = run("parser_roundtrip", sprites, algo=None,
+             extra_args=["--vertex-trim"],
+             expected_atlas_count=1)
+    if not ok:
+        return False
+
+    cat_path    = out_dir / "atlas_0.cat"
+    parser_path = out_dir / "atlas_0_parser.cpp"
+    if not cat_path.exists():
+        print(f"  FAIL: cat file not found: {cat_path}")
+        return False
+    if not parser_path.exists():
+        print(f"  FAIL: parser source not found: {parser_path}")
+        return False
+
+    # Step 2 – write test harness
+    main_path = out_dir / "parser_test_main.cpp"
+    main_path.write_text(_PARSER_TEST_MAIN)
+
+    # Step 3 – compile
+    binary = out_dir / "parser_test"
+    cxx = shutil.which("clang++") or shutil.which("g++")
+    if not cxx:
+        print("  FAIL: no C++ compiler (clang++ / g++) found on PATH")
+        return False
+
+    compile_cmd = [cxx, "-std=c++17", "-o", str(binary), str(main_path)]
+    print(f"  compiling with: {cxx} -std=c++17 …")
+    result = subprocess.run(compile_cmd, capture_output=True, text=True, cwd=str(out_dir))
+    if result.returncode != 0:
+        print(f"  FAIL: compilation error:\n{result.stderr}")
+        return False
+
+    # Step 4 – run
+    run_result = subprocess.run([str(binary), str(cat_path)],
+                                capture_output=True, text=True)
+    if run_result.returncode != 0:
+        print(f"  FAIL: parser binary exited {run_result.returncode}:\n"
+              f"{run_result.stderr}")
+        return False
+
+    # Step 5 – validate output
+    lines = [l for l in run_result.stdout.splitlines() if l.strip()]
+    if not lines:
+        print("  FAIL: parser binary produced no output")
+        return False
+
+    entries_with_hull = 0
+    for line in lines:
+        parts = line.split(';')
+        if len(parts) < 3:
+            print(f"  FAIL: unexpected output line: {line!r}")
+            return False
+        hull_verts = int(parts[2])
+        if hull_verts > 0:
+            entries_with_hull += 1
+
+    # Extract totals from stderr summary line
+    stderr_summary = run_result.stderr.strip()
+    print(f"  parser: {len(lines)} entries, {entries_with_hull} with hull  ({stderr_summary})")
+
+    if entries_with_hull == 0:
+        print("  FAIL: parser roundtrip succeeded but no entries have hull data")
+        return False
+
+    return True
+
+
 def main():
     if not TEXPACK.exists():
         sys.exit(f"texpack not found at {TEXPACK}")
@@ -288,7 +449,8 @@ def main():
 
     MODE_VARIANTS = ["single_page", "constrained_w", "constrained_h",
                      "multi_page", "scale_to_fit", "pow2"]
-    TOOL_VARIANTS = ["blur_border", "json_output", "gen_perlin", "gen_voronoi"]
+    TOOL_VARIANTS = ["blur_border", "json_output", "gen_perlin", "gen_voronoi",
+                     "hull_trim", "parser_roundtrip"]
 
     if "all" in args:
         args = list(VARIANT_SIZES.keys()) + ["rand", "full", "algo"] + MODE_VARIANTS + TOOL_VARIANTS
@@ -323,8 +485,14 @@ def main():
             results[arg] = variant_gen_perlin()
         elif arg == "gen_voronoi":
             results[arg] = variant_gen_voronoi()
+        elif arg == "hull_trim":
+            results[arg] = variant_hull_trim()
+        elif arg == "parser_roundtrip":
+            results[arg] = variant_parser_roundtrip()
         else:
-            valid = "1 2 3 4 5 rand full algo single_page constrained_w constrained_h multi_page scale_to_fit pow2 blur_border json_output gen_perlin gen_voronoi all"
+            valid = ("1 2 3 4 5 rand full algo single_page constrained_w constrained_h "
+                     "multi_page scale_to_fit pow2 blur_border json_output gen_perlin "
+                     "gen_voronoi hull_trim parser_roundtrip all")
             print(f"Unknown variant: {arg}  (valid: {valid})")
 
     failed = [k for k, v in results.items() if not v]

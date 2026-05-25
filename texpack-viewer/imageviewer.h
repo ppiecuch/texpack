@@ -4,6 +4,7 @@
 #include <QDialog>
 #include <QVector>
 #include <QStringList>
+#include <QPolygonF>
 
 class PixelWidget;
 class IconsView;
@@ -22,6 +23,11 @@ struct CatEntry {
     int  cl, cr, ct, cb;
     float cl_r, cr_r, ct_r, cb_r;
     float left_r, top_r, right_r, bottom_r;
+
+    // Optional hull mesh (fields 27+). Stored as atlas-UV pairs [0..1].
+    // hull_verts is the polygon; fan triangulation is implicit (pivot = verts[0]).
+    QVector<QPointF> hull_verts;  // atlas UV coords
+    bool has_hull = false;
 };
 
 class ImageViewer : public QDialog, public Ui_ImageViewer

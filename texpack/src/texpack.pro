@@ -6,7 +6,6 @@ QT =
 CONFIG += console debug c++14
 CONFIG -= app_bundle
 
-DEFINES += VERSION='\\"0.97\\"'
 DEFINES += DOCTEST_CONFIG_DISABLE
 
 INCLUDEPATH += . ../ext
@@ -20,6 +19,7 @@ SOURCES += \
 	../ext/tinyxml2/tinyxml2.cpp \
 	crop_border.cpp \
 	fix_halo.cpp \
+	hull_mesh.cpp \
 	ierror.cpp \
 	iimage.cpp \
 	interp.cpp \
@@ -39,11 +39,13 @@ HEADERS += \
 	../ext/tinyxml2/tinyxml2.h \
 	crop_border.h \
 	fix_halo.h \
+	hull_mesh.h \
 	ierror.h \
 	iimage.h \
 	interp.h \
 	rectpack.h \
 	texpack.h \
+	version.h \
 	vtrimmer.h \
 	../ext/getopt/getopt.h \
 	../ext/stb/bitmap_image.h \

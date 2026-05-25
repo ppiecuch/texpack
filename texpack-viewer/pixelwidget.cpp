@@ -54,6 +54,16 @@ void PixelWidget::setHighlightRect(const QRect &rect)
     update();
 }
 
+void PixelWidget::setHullOverlay(const QPolygonF &poly,
+                                 const QVector<int> &triIndices,
+                                 const QSize &atlasSize)
+{
+    m_hullPoly    = poly;
+    m_hullIndices = triIndices;
+    m_atlasSize   = atlasSize;
+    update();
+}
+
 void PixelWidget::timerEvent(QTimerEvent *event)
 {
     if (event->timerId() == m_displayGridSizeId) {
@@ -130,6 +140,66 @@ void PixelWidget::paintEvent(QPaintEvent *)
         p.setBrush(QColor(255, 160, 0, 55));
         p.setPen(QPen(QColor(255, 128, 0), 2));
         p.drawRect(hr.adjusted(0, 0, -1, -1));
+    }
+
+    // Draw convex hull polygon + fan triangulation overlay for selected sprite.
+    if (!m_hullPoly.isEmpty() && m_atlasSize.isValid()
+            && m_atlasSize.width() > 0 && m_atlasSize.height() > 0) {
+        const double z  = zoomValue();
+        const double aw = m_atlasSize.width();
+        const double ah = m_atlasSize.height();
+
+        // Map atlas-UV [0..1] → widget pixels
+        auto uvToWidget = [&](const QPointF &uv) -> QPointF {
+            return QPointF(uv.x() * aw * z, uv.y() * ah * z);
+        };
+
+        // Build pixel-space polygon
+        QPolygonF widgetPoly;
+        widgetPoly.reserve(m_hullPoly.size());
+        for (const QPointF &uv : m_hullPoly)
+            widgetPoly << uvToWidget(uv);
+
+        // Fill triangles with semi-transparent green tint
+        const int N = m_hullPoly.size();
+        const int triCount = m_hullIndices.size() / 3;
+        if (triCount > 0 && N >= 3) {
+            p.setBrush(QColor(0, 200, 80, 35));
+            p.setPen(Qt::NoPen);
+            for (int t = 0; t < triCount; ++t) {
+                int i0 = m_hullIndices[t * 3 + 0];
+                int i1 = m_hullIndices[t * 3 + 1];
+                int i2 = m_hullIndices[t * 3 + 2];
+                if (i0 >= N || i1 >= N || i2 >= N) continue;
+                QPolygonF tri;
+                tri << widgetPoly[i0] << widgetPoly[i1] << widgetPoly[i2];
+                p.drawPolygon(tri);
+            }
+        }
+
+        // Draw triangle edge lines (thin, semi-transparent)
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(0, 180, 80, 160), 1, Qt::DotLine));
+        for (int t = 0; t < triCount; ++t) {
+            int i0 = m_hullIndices[t * 3 + 0];
+            int i1 = m_hullIndices[t * 3 + 1];
+            int i2 = m_hullIndices[t * 3 + 2];
+            if (i0 >= N || i1 >= N || i2 >= N) continue;
+            p.drawLine(widgetPoly[i0], widgetPoly[i1]);
+            p.drawLine(widgetPoly[i1], widgetPoly[i2]);
+            p.drawLine(widgetPoly[i2], widgetPoly[i0]);
+        }
+
+        // Draw hull outline on top (bright, solid)
+        p.setPen(QPen(QColor(0, 220, 100), 2, Qt::SolidLine));
+        p.drawPolygon(widgetPoly);
+
+        // Draw hull vertex dots
+        p.setBrush(QColor(0, 220, 100));
+        p.setPen(Qt::NoPen);
+        const int dot = qMax(3, (int)(z * 3));
+        for (const QPointF &pt : widgetPoly)
+            p.drawEllipse(pt, dot / 2.0, dot / 2.0);
     }
 
     QFont f(QLatin1String("courier"));

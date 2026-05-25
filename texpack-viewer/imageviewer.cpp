@@ -205,6 +205,7 @@ void ImageViewer::loadCat(const QString &catPath)
                    .arg(APP_VERSION).arg(APP_BUILD)
                    .arg(QFileInfo(catPath).fileName()));
     m_catEntries.clear();
+    m_pixelWidget->setHullOverlay(QPolygonF(), QVector<int>(), QSize());
 
     FILE *f = fopen(catPath.toLocal8Bit().constData(), "r");
     if (!f) {
@@ -213,25 +214,56 @@ void ImageViewer::loadCat(const QString &catPath)
     }
 
     CatEntry e;
-    while (!feof(f)) {
-        memset(&e, 0, sizeof(e));
-        int n = fscanf(f,
-            "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
-            "%u;%u;%u;%u;%u;%u;"
-            "%f;%f;"
-            "%d;%d;%d;%d;"
-            "%f;%f;%f;%f;"
-            "%f;%f;%f;%f;",
-            &e.index, e.holder, e.texname, e.texpath,
-            &e.rotated, &e.format, &e.bpp,
-            &e.left, &e.top, &e.right, &e.bottom,
-            &e.w, &e.h,
-            &e.width_r, &e.height_r,
-            &e.cl, &e.cr, &e.ct, &e.cb,
-            &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
-            &e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
-        if (n == 27)
+    char tag = 0;
+    while (fscanf(f, "%c;", &tag) == 1) {
+        if (tag == 'I') {
+            memset(&e, 0, sizeof(e));
+            int n = fscanf(f,
+                "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
+                "%u;%u;%u;%u;%u;%u;"
+                "%f;%f;"
+                "%d;%d;%d;%d;"
+                "%f;%f;%f;%f;"
+                "%f;%f;%f;%f",
+                &e.index, e.holder, e.texname, e.texpath,
+                &e.rotated, &e.format, &e.bpp,
+                &e.left, &e.top, &e.right, &e.bottom,
+                &e.w, &e.h,
+                &e.width_r, &e.height_r,
+                &e.cl, &e.cr, &e.ct, &e.cb,
+                &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
+                &e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
+            // Consume rest of I line, then check for following H line.
+            { int c; while ((c = fgetc(f)) != '\n' && c != EOF) {} }
+            if (n != 27) continue;
+            e.has_hull = false;
+            e.hull_verts.clear();
+            // Peek: if next line starts with 'H', parse hull.
+            int peek = fgetc(f);
+            if (peek == 'H') {
+                int hull_n = 0;
+                if (fscanf(f, ";%d", &hull_n) == 1 && hull_n >= 3 && hull_n <= 8) {
+                    e.hull_verts.reserve(hull_n);
+                    bool ok = true;
+                    for (int vi = 0; vi < hull_n && ok; ++vi) {
+                        float u = 0.f, v = 0.f;
+                        ok = (fscanf(f, ";%f;%f", &u, &v) == 2);
+                        if (ok) e.hull_verts.append(QPointF((double)u, (double)v));
+                    }
+                    e.has_hull = ok && (e.hull_verts.size() == hull_n);
+                }
+                { int c; while ((c = fgetc(f)) != '\n' && c != EOF) {} }
+            } else if (peek != EOF) {
+                ungetc(peek, f);
+            }
             m_catEntries.append(e);
+        } else {
+            // Unknown tag — skip line.
+            int c; while ((c = fgetc(f)) != '\n' && c != EOF) {}
+        }
+    }
+
+        m_catEntries.append(e);
     }
     fclose(f);
 
@@ -307,6 +339,7 @@ void ImageViewer::onSpriteSelected(int row, int /*col*/, int /*prevRow*/, int /*
 {
     if (row < 0 || row >= m_catEntries.size()) {
         m_pixelWidget->setHighlightRect(QRect());
+        m_pixelWidget->setHullOverlay(QPolygonF(), QVector<int>(), QSize());
         m_iconsView->setSelected(-1);
         spritePanel->hide();
         return;
@@ -321,6 +354,22 @@ void ImageViewer::onSpriteSelected(int row, int /*col*/, int /*prevRow*/, int /*
 
     // Highlight in atlas view
     m_pixelWidget->setHighlightRect(atlasRect);
+
+    // Push hull overlay (or clear it if no hull)
+    if (e.has_hull && !e.hull_verts.isEmpty()) {
+        // Build fan triangulation indices from vertex count
+        const int N = e.hull_verts.size();
+        QVector<int> indices;
+        indices.reserve(3 * (N - 2));
+        for (int i = 1; i < N - 1; ++i) {
+            indices << 0 << i << i + 1;
+        }
+        m_pixelWidget->setHullOverlay(QPolygonF(e.hull_verts),
+                                      indices,
+                                      m_image.size());
+    } else {
+        m_pixelWidget->setHullOverlay(QPolygonF(), QVector<int>(), QSize());
+    }
 
     // Scroll atlas view to show the sprite
     scrollArea->ensureVisible(atlasRect.center().x(), atlasRect.center().y(), 100, 100);

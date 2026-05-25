@@ -7,6 +7,8 @@
 
 #include <qwidget.h>
 #include <qpixmap.h>
+#include <QPolygonF>
+#include <QVector>
 
 class PixelWidget : public QWidget
 {
@@ -17,6 +19,14 @@ public:
     
     void setSurface(const QImage &image);
     void setHighlightRect(const QRect &rect);
+
+    // Set convex hull polygon for overlay drawing.
+    // `poly` holds atlas-UV coordinates [0..1]; pass empty polygon to clear.
+    // `triIndices` is the flat fan-triangulation index list (3*(N-2) entries).
+    // `atlasSize` is the full atlas image size in pixels.
+    void setHullOverlay(const QPolygonF &poly,
+                        const QVector<int> &triIndices,
+                        const QSize &atlasSize);
 
     QColor colorAtCurrentPosition() const;
 
@@ -73,4 +83,9 @@ private:
 
     QSize m_initialSize;
     QColor m_currentColor;
+
+    // Hull overlay (set when a sprite with hull data is selected)
+    QPolygonF  m_hullPoly;      // hull polygon in atlas UV [0..1]
+    QVector<int> m_hullIndices; // fan triangulation indices
+    QSize      m_atlasSize;     // atlas pixel dimensions for UV→pixel conversion
 };

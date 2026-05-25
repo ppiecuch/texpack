@@ -40,8 +40,10 @@
 #include "stb/stb_image_resize.h"
 #include "iimage.h"
 #include "texpack.h"
+#include "version.h"
 #include "rectpack.h"
 #include "fix_halo.h"
+#include "hull_mesh.h"
 #include "vtrimmer.h"
 #include "acfont.h"
 #include "ierror.h"
@@ -140,6 +142,7 @@ static bool photoshop_halo = false;
 static bool crop_color_borders = false, crop_alpha_borders = false;
 static int crop_color_treshold = 0,  crop_alpha_treshold = 0;
 static bool vertex_trim = false;
+static HullMeshOpt poly_mesh_opt;
 
 std::string version(void);
 //-----------------------------------------------------------------------------
@@ -536,6 +539,19 @@ int main(int argc, char *argv[]) {
 	IImageList images( loadImages( files_list ) );
 	IImageList images_alpha;
 
+	// Compute convex hull mesh for each image when --vertex-trim is active
+	if (vertex_trim) {
+		poly_mesh_opt.threshold    = (int)vertex_trimmer_default_opt.treshold;
+		poly_mesh_opt.vertex_count = (int)vertex_trimmer_default_opt.vertex_count;
+		poly_mesh_opt.max_hull_size= (int)vertex_trimmer_default_opt.max_hull_size;
+		poly_mesh_opt.sub_pixel    = vertex_trimmer_default_opt.sub_pixel;
+		poly_mesh_opt.dilate_count = (int)vertex_trimmer_default_opt.dilate_count;
+		for (IImageList::iterator it = images.begin(); it != images.end(); ++it) {
+			IImage *img = *it;
+			img->hull_mesh = compute_hull_mesh(img->img, poly_mesh_opt);
+		}
+	}
+
 	if (alpha_separate) {
 		for(IImageList::iterator i = images.begin(); i != images.end(); ++i)
 			if ((*i)->alpha) {
@@ -787,6 +803,9 @@ R"(// Do not modify manually.
 #include <cstring>
 #include <vector>
 
+// Hull vertex in atlas UV space [0..1].
+struct HullVert { float u, v; };
+
 struct SpriteEntry {
     unsigned    index;
     char        holder[256];
@@ -801,35 +820,62 @@ struct SpriteEntry {
     int         cl, cr, ct, cb;
     float       cl_r, cr_r, ct_r, cb_r;
     float       left_r, top_r, right_r, bottom_r;
+    // Optional hull polygon (empty when hull was not computed).
+    std::vector<HullVert> hull;
 };
 
-static int parse_entry(FILE *f, SpriteEntry &e) {
-    return fscanf(f,
-        "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
-        "%u;%u;%u;%u;%u;%u;"
-        "%f;%f;"
-        "%d;%d;%d;%d;"
-        "%f;%f;%f;%f;"
-        "%f;%f;%f;%f;",
-        &e.index, e.holder, e.texname, e.texpath,
-        &e.rotated, &e.format, &e.bpp,
-        &e.left, &e.top, &e.right, &e.bottom,
-        &e.w, &e.h,
-        &e.width_r, &e.height_r,
-        &e.cl, &e.cr, &e.ct, &e.cb,
-        &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
-        &e.left_r, &e.top_r, &e.right_r, &e.bottom_r) == 27;
+// Skip to end of line (inclusive of newline character).
+static void skip_line(FILE *f) {
+    int c; while ((c = fgetc(f)) != '\n' && c != EOF) {}
 }
 
 std::vector<SpriteEntry> load_cat(const char *path) {
     std::vector<SpriteEntry> entries;
     FILE *f = fopen(path, "r");
     if (!f) return entries;
-    SpriteEntry e;
-    while (!feof(f)) {
-        memset(&e, 0, sizeof(e));
-        if (parse_entry(f, e))
+
+    char tag = 0;
+    while (fscanf(f, "%c;", &tag) == 1) {
+        if (tag == 'I') {
+            SpriteEntry e;
+            memset(&e, 0, sizeof(e));
+            int n = fscanf(f,
+                "%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
+                "%u;%u;%u;%u;%u;%u;"
+                "%f;%f;"
+                "%d;%d;%d;%d;"
+                "%f;%f;%f;%f;"
+                "%f;%f;%f;%f",
+                &e.index, e.holder, e.texname, e.texpath,
+                &e.rotated, &e.format, &e.bpp,
+                &e.left, &e.top, &e.right, &e.bottom,
+                &e.w, &e.h,
+                &e.width_r, &e.height_r,
+                &e.cl, &e.cr, &e.ct, &e.cb,
+                &e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
+                &e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
+            skip_line(f);
+            if (n != 27) continue;
+
+            // Peek for an optional H (hull) line immediately following.
+            int peek = fgetc(f);
+            if (peek == 'H') {
+                int hull_n = 0;
+                if (fscanf(f, ";%d", &hull_n) == 1 && hull_n >= 3 && hull_n <= 8) {
+                    for (int i = 0; i < hull_n; ++i) {
+                        HullVert v = {0.f, 0.f};
+                        if (fscanf(f, ";%f;%f", &v.u, &v.v) == 2)
+                            e.hull.push_back(v);
+                    }
+                }
+                skip_line(f);
+            } else if (peek != EOF) {
+                ungetc(peek, f);
+            }
             entries.push_back(e);
+        } else {
+            skip_line(f);  // skip unknown / comment lines
+        }
     }
     fclose(f);
     return entries;
@@ -917,16 +963,43 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 		if (res_file != stdout) {
 			const char *tp = texpath == "." ? "" : texpath.c_str();
 			switch (output_format) {
-			case FMT_JSON:
+			case FMT_JSON: {
 				if (index > 0) fprintf(res_file, ",\n");
-				fprintf(res_file, "    {\"name\": \"%s\", \"path\": \"%s\", \"x\": %u, \"y\": %u, \"w\": %u, \"h\": %u, \"rotated\": %s}",
+				fprintf(res_file, "    {\"name\": \"%s\", \"path\": \"%s\", \"x\": %u, \"y\": %u, \"w\": %u, \"h\": %u, \"rotated\": %s",
 					texname.c_str(), tp, left, top, (unsigned)rect.w, (unsigned)rect.h,
 					i->rotated ? "true" : "false");
+				if (!image->hull_mesh.empty()) {
+					const HullMesh &hm = image->hull_mesh;
+					fprintf(res_file, ", \"hull\": [");
+					for (int vi = 0; vi < hm.vert_count(); ++vi) {
+						float au = (float)left / width  + hm.verts[vi].u * (float)rect.w / width;
+						float av = (float)top  / height + hm.verts[vi].v * (float)rect.h / height;
+						if (vi) fprintf(res_file, ", ");
+						fprintf(res_file, "[%f, %f]", au, av);
+					}
+					fprintf(res_file, "]");
+				}
+				fprintf(res_file, "}");
 				break;
-			case FMT_XML:
-				fprintf(res_file, "  <sprite name=\"%s\" path=\"%s\" x=\"%u\" y=\"%u\" w=\"%u\" h=\"%u\" rotated=\"%s\"/>\n",
+			}
+			case FMT_XML: {
+				fprintf(res_file, "  <sprite name=\"%s\" path=\"%s\" x=\"%u\" y=\"%u\" w=\"%u\" h=\"%u\" rotated=\"%s\"",
 					texname.c_str(), tp, left, top, (unsigned)rect.w, (unsigned)rect.h,
 					i->rotated ? "true" : "false");
+				if (!image->hull_mesh.empty()) {
+					const HullMesh &hm = image->hull_mesh;
+					fprintf(res_file, ">\n    <hull>");
+					for (int vi = 0; vi < hm.vert_count(); ++vi) {
+						float au = (float)left / width  + hm.verts[vi].u * (float)rect.w / width;
+						float av = (float)top  / height + hm.verts[vi].v * (float)rect.h / height;
+						fprintf(res_file, "<v u=\"%f\" v=\"%f\"/>", au, av);
+					}
+					fprintf(res_file, "</hull>\n  </sprite>\n");
+				} else {
+					fprintf(res_file, "/>\n");
+				}
+				break;
+			}
 				break;
 			case FMT_CSV:
 				fprintf(res_file, "%s,%s,%s,%d,%u,%u,%u,%u,%u,%u,%u,%u\n",
@@ -997,11 +1070,11 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 				break;
 			}
 		}
-		fprintf( cat_file, "%d;%s;%s;%s;%d;%d;%d;%d;%d;%d;%d;%d;%d;%f;%f;%d;%d;%d;%d;%f;%f;%f;%f;%f;%f;%f;%f;",
+		fprintf( cat_file, "I;%d;%s;%s;%s;%d;%d;%d;%d;%d;%d;%d;%d;%d;%f;%f;%d;%d;%d;%d;%f;%f;%f;%f;%f;%f;%f;%f",
 			 /*  0 */ index,
-			 /*  1 */ replaceall(holder, ";", ",").c_str(), // replace all ; with , to we can safely split and scan string
-			 /*  2 */ replaceall(texname, ";", ",").c_str(), // replace all ; with , to we can safely split and scan string
-			 /*  3 */ texpath == "." ? "" : replaceall(texpath, ";", ",").c_str(), // replace all ; with , to we can safely split and scan string
+			 /*  1 */ replaceall(holder, ";", ",").c_str(),
+			 /*  2 */ replaceall(texname, ";", ",").c_str(),
+			 /*  3 */ texpath == "." ? "" : replaceall(texpath, ";", ",").c_str(),
 			 /*  4 */ i->rotated ? 1 : 0,
 			 /*  5 */ image->format,
 			 /*  6 */ image->bpp,
@@ -1025,6 +1098,22 @@ void putRectsToResultFile(FILE *res_file, int width, int height, int page, const
 			 /* 24 */ (float)top/height,
 			 /* 25 */ (float)right/width,
 			 /* 26 */ (float)bottom/height );
+		fputc('\n', cat_file);
+
+		// Hull line: only written when hull exists, immediately after the I line.
+		// Format:  H;N;u0;v0;u1;v1;...;uN-1;vN-1
+		// UV coordinates are atlas-space [0..1].
+		if (!image->hull_mesh.empty()) {
+			const HullMesh &hm = image->hull_mesh;
+			const int N = hm.vert_count();
+			fprintf(cat_file, "H;%d", N);
+			for (int vi = 0; vi < N; ++vi) {
+				float au = (float)left / width  + hm.verts[vi].u * (float)rect.w / width;
+				float av = (float)top  / height + hm.verts[vi].v * (float)rect.h / height;
+				fprintf(cat_file, ";%f;%f", au, av);
+			}
+			fputc('\n', cat_file);
+		}
         ++index;
 	}
 	if (res_file == stdout) {
@@ -1306,7 +1395,7 @@ void help(void) {
 		" | __/ _ \\ \\/ / '_ \\ / _` |/ __| |/ /\n"
 		" | ||  __/>  <| |_) | (_| | (__|   < \n"
 		"  \\__\\___/_/\\_\\ .__/ \\__,_|\\___|_|\\_\\\n"
-		"              |_|   texture packer v" VERSION "\n\n";
+		"              |_|   texture packer v" TEXPACK_VERSION_STRING "\n\n";
 	cout<<"Usage:\n";
 	cout<<"\ttexpack --list=<file name> --output=texture [options]\n";
 	cout<<"\ttexpack --source-dir=<dir name> --output=texture [options]\n";
@@ -1417,7 +1506,7 @@ void help(void) {
 //-----------------------------------------------------------------------------
 std::string version(void)
 {
-	return std::string(VERSION);
+	return std::string(TEXPACK_VERSION_STRING);
 }
 bool verbose(void)
 {
@@ -1524,25 +1613,34 @@ static std::vector<CatEntry> parseCatFile(const std::string &path) {
 	std::vector<CatEntry> v;
 	FILE *f = fopen(path.c_str(), "r");
 	if (!f) return v;
-	CatEntry e;
-	while (!feof(f)) {
-		memset(&e, 0, sizeof(e));
-		int n = fscanf(f,
-			"%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
-			"%u;%u;%u;%u;%u;%u;"
-			"%f;%f;"
-			"%d;%d;%d;%d;"
-			"%f;%f;%f;%f;"
-			"%f;%f;%f;%f;",
-			&e.index, e.holder, e.texname, e.texpath,
-			&e.rotated, &e.format, &e.bpp,
-			&e.left, &e.top, &e.right, &e.bottom,
-			&e.w, &e.h,
-			&e.width_r, &e.height_r,
-			&e.cl, &e.cr, &e.ct, &e.cb,
-			&e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
-			&e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
-		if (n == 27) v.push_back(e);
+	// Cat format: every line starts with a single-char type tag followed by ';'.
+	//   I;idx;holder;...;b_r   — sprite entry (27 fields after the 'I;' prefix)
+	//   H;N;u0;v0;...          — hull data for the preceding sprite (optional)
+	// Unknown tags are skipped.
+	char tag = 0;
+	while (fscanf(f, "%c;", &tag) == 1) {
+		if (tag == 'I') {
+			CatEntry e;
+			memset(&e, 0, sizeof(e));
+			int n = fscanf(f,
+				"%u;%255[^;];%255[^;];%255[^;];%d;%u;%u;"
+				"%u;%u;%u;%u;%u;%u;"
+				"%f;%f;"
+				"%d;%d;%d;%d;"
+				"%f;%f;%f;%f;"
+				"%f;%f;%f;%f",
+				&e.index, e.holder, e.texname, e.texpath,
+				&e.rotated, &e.format, &e.bpp,
+				&e.left, &e.top, &e.right, &e.bottom,
+				&e.w, &e.h,
+				&e.width_r, &e.height_r,
+				&e.cl, &e.cr, &e.ct, &e.cb,
+				&e.cl_r, &e.cr_r, &e.ct_r, &e.cb_r,
+				&e.left_r, &e.top_r, &e.right_r, &e.bottom_r);
+			if (n == 27) v.push_back(e);
+		}
+		// Skip to end of line regardless of tag.
+		int c; while ((c = fgetc(f)) != '\n' && c != EOF) {}
 	}
 	fclose(f);
 	return v;
